@@ -1,0 +1,40 @@
+name: PR title
+
+# Its own workflow, and the only one that runs when a pull request is edited, so
+# an edit of the title or the body re-runs this check alone. GitHub judges a
+# required check by the newest run of its workflow: in ci.yml an `edited` run
+# became the newest, and the checks of a reusable workflow its jobs call never
+# reported in it, so the pull request read as blocked.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+# One run per pull request, in a group apart from ci.yml's; a new event cancels
+# the previous run.
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # A squash merge uses the title as the commit message, so the title goes
+      # through the same config as a commit: type, scope, case and length.
+      - name: Lint the title as a commit header
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | npx commitlint --verbose

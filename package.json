@@ -1,0 +1,19 @@
+{
+  "name": "jaws-beacon",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Development checks for the JAWS Beacon controller.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "commitlint": "commitlint",
+    "test": "node --test \"tools/**/*.test.mjs\" && bash scripts/test-commitlint.sh"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.2.4"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

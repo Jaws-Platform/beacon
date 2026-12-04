@@ -1,6 +1,12 @@
-# Beacon
+[![JAWS](https://raw.githubusercontent.com/Jaws-Platform/jaws-branding/main/assets/banner/jaws-readme-banner.png)](https://github.com/Jaws-Platform)
 
-Beacon wakes a project's release worker when a recorded check becomes due. It runs as a long-lived Fargate task in the platform owner's Tooling account. On startup it polls immediately, so a replacement task can find the original release after an outage.
+# beacon
+
+[![GitHub release](https://img.shields.io/github/v/release/Jaws-Platform/beacon?label=release)](https://github.com/Jaws-Platform/beacon/releases/latest)
+[![CI](https://github.com/Jaws-Platform/beacon/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/Jaws-Platform/beacon/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Jaws-Platform/beacon/blob/main/LICENSE)
+
+Beacon is the JAWS controller that wakes a project's release worker when a recorded check becomes due. It runs as a long-lived Fargate task in the platform owner's Tooling account. On startup it polls immediately, so a replacement task can find the original release after an outage.
 
 ## Core integration
 

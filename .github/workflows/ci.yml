@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+    # Never `edited`: pr-title.yml re-checks a changed title. GitHub judges a
+    # required check by the newest run of its workflow, and an `edited` run here
+    # would leave a reusable workflow's nested checks unreported, so the pull
+    # request would read as blocked.
+    types: [opened, synchronize, reopened]
+
+# One run per pull request; a new push cancels the previous run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  commitlint:
+    name: commitlint
+    runs-on: ubuntu-latest
+    # Dependabot's commits carry a release-notes body, which the one-line rule
+    # rejects. Its pull requests are squash merged under their title, which
+    # pr-title checks, so what lands on main still conforms. A skipped job
+    # satisfies the required status check.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every commit in the range is linted, so a rebase merge lands only
+          # one-line Conventional Commits on main.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Lint every commit in base..head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npx commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
+
+  commitlint-rules:
+    name: commitlint-rules
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Unit test the local rules and the scopes, and check the fixture messages
+        run: npm test
+
+  beacon-tests:
+    name: beacon-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the controller image and run unit and restart acceptance tests
+        run: make test
