@@ -1,0 +1,34 @@
+# Beacon
+
+Beacon wakes a project's release worker when a recorded check becomes due. It runs as a long-lived Fargate task in the platform owner's Tooling account. On startup it polls immediately, so a replacement task can find the original release after an outage.
+
+## Core integration
+
+Core v0.7.0 supplies `RELEASE_TABLE` (the DynamoDB table name) and `PROJECT_WORKERS` (a JSON object mapping each enrolled project to its exact Lambda function ARN). The image targets Linux x86_64 and uses the AWS SDK's region and task credentials. The integration baseline is Core v0.7.0 with Contract v0.7.0. [Released installer](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/internal/provider/releasetooling/module/main.tf) · [Operator guide](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/examples/release-tooling/README.md) · [Contract](https://github.com/Jaws-Platform/contract/tree/b2583f6a847ec893ec0653bd69b5c94090e9cfca)
+
+| Release row field | DynamoDB type | Meaning |
+| --- | --- | --- |
+| `project` | String, partition key | Exact enrolled project label |
+| `release_id` | String, sort key | Stable identity of the release within its project |
+| `next_check_at` | Number, optional | Unix time in seconds (UTC). A value at or before the poll's start is due. Omit it when no check is scheduled. |
+| `current_attempt` | String | The worker's durable attempt identifier for the release |
+
+The keys come from Core. The scheduling and attempt fields are the record format used by this controller and its local worker fixture.
+
+Beacon queries each enrolled partition, follows every page and filters on `next_check_at`. DynamoDB reads the partition before applying that filter, so read cost grows with release history. The default delay between passes is 30 seconds, configurable through `BEACON_POLL_SECONDS`.
+
+For each due row Beacon invokes the worker mapped to that partition with Lambda invocation type `Event`. The wake identifies the release, for example `{"project":"aster","release_id":"release-17"}`. A wake can arrive more than once. A due row remains discoverable until its worker changes the schedule.
+
+The worker must reread its release, conditionally claim the current attempt, reconcile any prior provider operation and verify required gate evidence before changing a target. Beacon has permission to query enrolled partitions and invoke their workers. Core v0.7.0 gives the installed workers project-scoped reads. Durable claims and target actions in AWS require a qualified worker and corresponding IAM changes.
+
+## Run the restart acceptance test
+
+From this repository, with Make, Python 3.9 or later and Docker configured to run Linux/amd64 containers, run
+
+```sh
+make test
+```
+
+This builds `jaws-beacon:local`, runs its unit tests, and exercises its normal entry point against DynamoDB Local and a fake Lambda endpoint. The test uses two fictional projects. It stops Beacon while both checks are in the future, waits for the first to become overdue, and starts Beacon against the same table. It replays the observed wake and checks the worker's recorded attempt and simulated deployment count. The local fixture owns its test writes. The final output identifies the workers, release and attempt used in the check.
+
+To build only the controller image, run `make image`. The base image is pinned by digest and Python dependencies by version and hash. Image publication by digest, customer installation, admission, production worker claims, gate evidence and target recovery are subsequent milestones.
