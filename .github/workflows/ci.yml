@@ -73,3 +73,23 @@ jobs:
           persist-credentials: false
       - name: Build the controller image and run unit and restart acceptance tests
         run: make test
+
+  paired-images:
+    name: paired-images
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the paused ARM64 Tooling images
+        run: |
+          docker build --platform linux/arm64 --tag jaws-beacon:private-ci .
+          docker build --platform linux/arm64 --file Dockerfile.postgres --tag jaws-beacon-postgres:ci .
+      - name: Verify both images reject an unbound start
+        run: |
+          set -euo pipefail
+          if docker run --rm --network none -e BEACON_MODE=private-api-paused jaws-beacon:private-ci; then exit 1; fi
+          if docker run --rm --network none jaws-beacon-postgres:ci; then exit 1; fi

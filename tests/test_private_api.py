@@ -1,0 +1,97 @@
+import hashlib
+import http.client
+import json
+import ssl
+import threading
+import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from private_api import PrivateHandler, PrivateServer, load_grants
+
+
+OPERATOR = "AROAABCDEFGHIJKLMN12"
+WORKER = "AROAABCDEFGHIJKLMN34"
+OPERATION = "00000000-0000-0000-0000-000000000000"
+
+
+class PeerSocket:
+    def __init__(self, socket, certificate):
+        self.socket = socket
+        self.certificate = certificate
+
+    def getpeercert(self, binary_form=False):
+        return self.certificate
+
+    def __getattr__(self, name):
+        return getattr(self.socket, name)
+
+
+class TestPrivateAPI(unittest.TestCase):
+    def setUp(self):
+        # Exercise the real HTTP decisions with the peer identity set by the simulated TLS layer.
+        self.operations = Mock()
+        self.operations.lookup.return_value = {"project": "orchard", "operation_id": OPERATION}
+        self.operations.submit.return_value = (201, {"operation_id": OPERATION})
+        self.server = PrivateServer(("127.0.0.1", 0), PrivateHandler)
+        self.server.settings = SimpleNamespace(legacy_readback_enabled=False)
+        self.server.operations = {"orchard": self.operations, "meadow": Mock()}
+        self.server.grants = load_grants(json.dumps({
+            "orchard": {OPERATOR: ["reader", "submitter"], WORKER: ["worker"]},
+            "meadow": {OPERATOR: ["reader"]},
+        }))
+        self.server.proxy_fingerprint = hashlib.sha256(b"verified-proxy").hexdigest()
+
+        @contextmanager
+        def wrap_socket(socket, *, server_side):
+            yield PeerSocket(socket, self.peer)
+        self.peer = b"verified-proxy"
+        self.server.tls = SimpleNamespace(wrap_socket=wrap_socket)
+        self.thread = threading.Thread(target=self.server.serve_forever)
+        self.thread.start()
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+
+    def request(self, method, project, suffix="", actor=WORKER, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=2)
+        try:
+            connection.request(method, f"/v1/projects/{project}/operations{suffix}", body,
+                               {"X-JAWS-Principal": actor + ":job-session"})
+            reply = connection.getresponse()
+            return reply.status, json.loads(reply.read())
+        finally:
+            connection.close()
+
+    def test_worker_reads_its_own_project_and_cannot_claim_or_report(self):
+        suffix = "/" + OPERATION
+        self.assertEqual(self.request("GET", "orchard", suffix)[0], 200)
+        self.assertEqual(self.request("GET", "meadow", suffix)[0], 403)
+        self.assertEqual(self.request("POST", "orchard", suffix + "/claim", body="{}"),
+                         (409, {"error": "dispatch_paused"}))
+        self.assertEqual(self.request("POST", "orchard", suffix + "/report", body="{}"),
+                         (409, {"error": "dispatch_paused"}))
+        self.operations.claim.assert_not_called()
+        self.operations.report.assert_not_called()
+
+    def test_audit_actor_and_peer_certificate_pin(self):
+        body = json.dumps({"request_id": "request-1", "digest": "sha256:" + "a" * 64})
+        self.assertEqual(self.request("POST", "orchard", actor=OPERATOR, body=body)[0], 201)
+        self.operations.submit.assert_called_once_with("request-1", "sha256:" + "a" * 64,
+                                                      actor=OPERATOR + ":job-session")
+        self.peer = b"different-client"
+        self.assertEqual(self.request("GET", "orchard", "/" + OPERATION)[0], 403)
+
+    def test_worker_principal_cannot_receive_another_project_or_permission(self):
+        for bindings in ({"orchard": {WORKER: ["worker", "issuer"]}},
+                         {"orchard": {WORKER: ["worker"]}, "meadow": {WORKER: ["reader"]}}):
+            with self.subTest(bindings=bindings), self.assertRaises(ValueError):
+                load_grants(json.dumps(bindings))
+
+
+if __name__ == "__main__":
+    unittest.main()
