@@ -38,3 +38,19 @@ make test
 This builds `jaws-beacon:local`, runs its unit tests, and exercises its normal entry point against DynamoDB Local and a fake Lambda endpoint. The test uses two fictional projects. It stops Beacon while both checks are in the future, waits for the first to become overdue, and starts Beacon against the same table. It replays the observed wake and checks the worker's recorded attempt and simulated deployment count. The local fixture owns its test writes. The final output identifies the workers, release and attempt used in the check.
 
 To build only the controller image, run `make image`. The base image is pinned by digest and Python dependencies by version and hash. Image publication by digest, customer installation, admission, production worker claims, gate evidence and target recovery are subsequent milestones.
+
+## Paused private PostgreSQL API
+
+The paired Tooling task runs `BEACON_MODE=private-api-paused` with
+`BEACON_DISPATCH_ENABLED=false`. The server requires the Tooling proxy's
+exact mTLS client certificate and authorizes its IAM session assertion by
+project. Admissions, history, and cancellation are available to their
+specific grants. Worker claims and reports return `dispatch_paused`.
+
+Build the application and guarded PostgreSQL images for Linux ARM64 with
+`docker build --platform linux/arm64 .` and
+`docker build --platform linux/arm64 -f Dockerfile.postgres .`.
+The PostgreSQL image requires a hard NFS mount, an owner-controlled S3 writer
+grant, and either explicit empty-store bootstrap or the expected retained
+installation and database identity. Its normal runtime user cannot change
+schema or rewrite history.

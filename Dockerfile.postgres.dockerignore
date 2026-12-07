@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!local_schema.sql
+!rehearsal/storage_guard.sh
+!postgres/
+!postgres/**

@@ -1,3 +1,11 @@
 *
 !requirements.txt
 !beacon.py
+!private_api.py
+!local_api.py
+!local_operations.py
+!local_postgres.py
+!local_schema_version.py
+!local_schema.sql
+!legacy_readback.py
+!private_schema_release.json

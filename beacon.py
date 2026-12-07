@@ -11,11 +11,6 @@ import time
 from contextlib import closing
 from dataclasses import dataclass
 
-import boto3
-from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
-
-
 LOG = logging.getLogger("beacon")
 WORKER_ARN = re.compile(r"arn:[a-z0-9-]+:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}")
 
@@ -53,6 +48,8 @@ class Settings:
 
 def poll(settings, dynamodb, functions, cutoff, stop):
     """Use one cutoff for the entire pass, including all pages of each query."""
+    from botocore.exceptions import BotoCoreError, ClientError
+
     for project, worker in settings.workers.items():
         query = {
             "TableName": settings.table,
@@ -96,6 +93,21 @@ def poll(settings, dynamodb, functions, cutoff, stop):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    mode = os.getenv("BEACON_MODE", "dynamodb")
+    if mode == "local-api":
+        from local_api import main as run_local_api
+
+        return run_local_api(os.environ)
+    if mode == "private-api-paused":
+        from private_api import main as run_private_api
+
+        return run_private_api(os.environ)
+    if mode != "dynamodb":
+        raise SystemExit("BEACON_MODE must be dynamodb, local-api, or private-api-paused")
+
+    import boto3
+    from botocore.config import Config
+
     try:
         settings = Settings.from_env(os.environ)
     except ValueError as error:
