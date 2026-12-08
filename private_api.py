@@ -16,6 +16,7 @@ from local_api import Handler, LABEL, database_dsn, required
 from local_operations import OperationError, Operations
 from local_postgres import Postgres
 from local_schema_version import check_startup
+from private_canary import ROUTE as CANARY_ROUTE, UUID, aws_canary, config_from_env
 
 
 ROLE_ID = re.compile(r"AROA[A-Z0-9]{12,28}")
@@ -32,16 +33,16 @@ def load_grants(serialized):
             raise ValueError("Invalid Beacon project or empty bindings")
         for principal, roles in bindings.items():
             if not ROLE_ID.fullmatch(principal) or not isinstance(roles, list) or not roles or any(
-                not isinstance(role, str) or role not in READ_ROLES for role in roles
+                not isinstance(role, str) or role not in READ_ROLES | {"canary_operator"} for role in roles
             ):
                 raise ValueError("Beacon grants require IAM role IDs and known API roles")
             if "worker" in roles and roles != ["worker"]:
                 raise ValueError("An API Worker cannot hold operator or issuer authority")
     worker_ids = [principal for bindings in grants.values() for principal, roles in bindings.items()
-                  if roles == ["worker"]]
+                  if roles in (["worker"], ["canary_operator"])]
     configured_ids = [principal for bindings in grants.values() for principal in bindings]
     if any(configured_ids.count(principal) != 1 for principal in worker_ids):
-        raise ValueError("Each Worker role must be dedicated to one project")
+        raise ValueError("Each Worker or canary operator must be dedicated to one project")
     return grants
 
 
@@ -52,6 +53,31 @@ class PrivateHandler(Handler):
             self.respond(403, {"error": "untrusted_proxy"})
             return
         super().dispatch()
+
+    def route(self):
+        match = CANARY_ROUTE.fullmatch(self.path) if self.command == "POST" else None
+        canary = getattr(self.server, "canary", None)
+        if not match or not canary:
+            return super().route()
+        project, operation_id, action = match.group("project", "operation_id", "action")
+        if project != canary.config["project"] or not UUID.fullmatch(operation_id):
+            raise OperationError(404, "route_not_found")
+        actor = self.require_role(project, "canary_operator" if action == "wake" else "worker")
+        body = self.read_body()
+        if action == "wake":
+            canary.wake(operation_id, body, actor)
+            self.respond(202, {"status": "canary_wake_observed"})
+        elif action == "claim":
+            self.respond(200, canary.claim(operation_id, body, actor))
+        else:
+            canary.report(operation_id, body, actor)
+            self.respond(204)
+
+    def submit_operation(self, operations, request_id, digest, actor):
+        canary = getattr(self.server, "canary", None)
+        if canary and operations.project == canary.config["project"] and request_id != canary.config["request_id"]:
+            raise OperationError(409, "canary_request_not_enrolled")
+        return super().submit_operation(operations, request_id, digest, actor)
 
     def operations_for(self, project):
         return self.server.operations.get(project)
@@ -118,6 +144,7 @@ def main(env):
             verify_runtime_role(run)
             schema_build = check_startup(run, managed_only=True)
         settings = SimpleNamespace(legacy_readback_enabled=False)
+        canary_config = config_from_env(env)
         operations = {
             project: Operations(database, SimpleNamespace(
                 project=project, poll_seconds=30, bake_seconds=1800,
@@ -125,6 +152,13 @@ def main(env):
             ), schema_build=schema_build)
             for project in grants
         }
+        canary = None
+        if canary_config:
+            project = canary_config["project"]
+            roles = list(grants.get(project, {}).values())
+            if roles.count(["worker"]) != 1 or roles.count(["canary_operator"]) != 1:
+                raise ValueError("Canary requires one distinct Worker and one dedicated operator")
+            canary = aws_canary(canary_config, operations[project])
     except (ValueError, OSError, RuntimeError) as error:
         raise SystemExit(str(error)) from error
 
@@ -136,6 +170,7 @@ def main(env):
         server.settings = settings
         server.grants = grants
         server.operations = operations
+        server.canary = canary
         server.tls = tls
         server.proxy_fingerprint = fingerprint
         while not stop.is_set():

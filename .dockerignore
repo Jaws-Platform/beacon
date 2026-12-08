@@ -2,6 +2,7 @@
 !requirements.txt
 !beacon.py
 !private_api.py
+!private_canary.py
 !local_api.py
 !local_operations.py
 !local_postgres.py
