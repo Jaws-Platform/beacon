@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Jaws-Platform/beacon/compare/v0.2.0...v0.3.0) (2026-12-09)
+
+
+### Features
+
+* **controller:** reserve one private canary wake ([210e727](https://github.com/Jaws-Platform/beacon/commit/210e7273ee80562de74644ccccb1b069736ba484))
+
 ## [0.2.0](https://github.com/Jaws-Platform/beacon/compare/v0.1.0...v0.2.0) (2026-12-07)
 
 
