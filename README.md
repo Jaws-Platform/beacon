@@ -45,7 +45,7 @@ The paired Tooling task runs `BEACON_MODE=private-api-paused` with
 `BEACON_DISPATCH_ENABLED=false`. The server requires the Tooling proxy's
 exact mTLS client certificate and authorizes its IAM session assertion by
 project. Admissions, history, and cancellation are available to their
-specific grants. Worker claims and reports return `dispatch_paused`.
+specific grants. Ordinary Worker claims and reports return `dispatch_paused`.
 
 Build the application and guarded PostgreSQL images for Linux ARM64 with
 `docker build --platform linux/arm64 .` and
@@ -54,3 +54,30 @@ The PostgreSQL image requires a hard NFS mount, an owner-controlled S3 writer
 grant, and either explicit empty-store bootstrap or the expected retained
 installation and database identity. Its normal runtime user cannot change
 schema or rewrite history.
+
+### One-operation canary
+
+The optional `BEACON_CANARY_CONFIG` enables a dedicated qualification route while
+`BEACON_DISPATCH_ENABLED=false`. Tooling binds a project, request ID, run ID,
+numbered Worker ARN, isolated function and alias, same-account asymmetric KMS
+key ARN and independent marker bucket. A dedicated IAM operator calls
+`POST /v1/projects/{project}/operations/{id}/canary/wake` after the matching
+operation has been admitted. The Worker alone may use its `canary/claim` and
+`canary/report` routes. The standard controller and Worker claim/report paths
+retain their existing behavior.
+
+Send a JSON envelope with string `payload` and base64 `signature`. Sign the exact
+UTF-8 payload with KMS `RSASSA_PKCS1_V1_5_SHA_256`. The payload is compact ASCII
+JSON with lexically sorted keys and no extra whitespace. It binds `run_id`,
+`project`, `request_id`, `operation_id`, `attempt_id`, `worker_arn`,
+`function_arn`, `alias`, `predecessor_version`, `predecessor_revision`,
+`candidate_version`, `candidate_sha256` (lowercase hex), and integer UTC
+`issued_at` and `expires_at` (Unix seconds, at most 900 seconds apart).
+
+Beacon verifies the signature and admission, reserves both uses with conditional
+creates at `beacon-canary/{run_id}/wake.json` and `claim.json`, and records the
+reservation and outcome in PostgreSQL. Give the task conditional-create
+authority for only those keys. The bucket must deny replacement and deletion of
+the markers during the qualification and recovery window. Retain both markers
+across database restores and reconcile an ambiguous provider outcome before
+closing the run. Each run ID is single use.

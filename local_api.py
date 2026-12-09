@@ -205,6 +205,9 @@ class Handler(BaseHTTPRequestHandler):
             LOG.exception("local operation failed")
             self.respond(500, {"error": "database_error"})
 
+    def submit_operation(self, operations, request_id, digest, actor):
+        return operations.submit(request_id, digest, actor=actor)
+
     def route(self):
         if self.command == "GET" and self.path == "/healthz":
             self.respond(200, {"status": "ok"})
@@ -235,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_body()
             if set(body) != {"request_id", "digest"} or not matches(LABEL, body["request_id"]) or not matches(DIGEST, body["digest"]):
                 raise OperationError(400, "invalid_admission")
-            self.respond(*operations.submit(body["request_id"], body["digest"], actor=actor))
+            self.respond(*self.submit_operation(operations, body["request_id"], body["digest"], actor))
         elif action == "approval":
             actor = self.require_role(project, "issuer")
             body = self.read_body()
