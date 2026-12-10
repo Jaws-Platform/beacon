@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Jaws-Platform/beacon/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* **controller:** admit enrolled CI image publications ([3fdc305](https://github.com/Jaws-Platform/beacon/commit/3fdc305c7798800389b9e0c5055ca5aab4712225))
+
 ## [0.3.0](https://github.com/Jaws-Platform/beacon/compare/v0.2.0...v0.3.0) (2026-12-09)
 
 
