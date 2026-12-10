@@ -54,7 +54,7 @@ class Operations:
     def _serialize(self, row):
         return {key: row[key] for key in PUBLIC_FIELDS}
 
-    def submit(self, request_id, digest, *, actor="submitter"):
+    def submit(self, request_id, digest, *, actor="submitter", publication=None):
         operation_id, attempt_id = str(uuid4()), str(uuid4())
         with self.database.transaction() as run:
             if self.legacy_admission_guard and run("""
@@ -63,22 +63,33 @@ class Operations:
                 raise OperationError(409, "legacy_request_id_reserved")
             created = run("""
                 INSERT INTO beacon_local.operations (project, operation_id, request_id, digest,
-                                                     attempt_id, status, next_check_at)
-                VALUES ($1, $2, $3, $4, $5, 'admitted', clock_timestamp())
+                                                     attempt_id, status, next_check_at, hold_reason)
+                VALUES ($1, $2, $3, $4, $5, 'admitted', clock_timestamp(), $6)
                 ON CONFLICT (project, request_id) DO NOTHING RETURNING *
-                """, self.project, operation_id, request_id, digest, attempt_id)
+                """, self.project, operation_id, request_id, digest, attempt_id,
+                "dispatch_paused" if publication is not None else None)
             if created:
                 if self.schema_build == 2:
                     run("""UPDATE beacon_local.operations SET admitted_schema_version = 2
                            WHERE project = $1 AND operation_id = $2""", self.project, operation_id)
+                detail = {"publication": publication} if publication is not None else {}
                 self._event(run, operation_id, "admitted", actor=actor, request_id=request_id,
-                            digest=digest, attempt_id=attempt_id)
-                return 201, self._serialize(created[0])
+                            digest=digest, attempt_id=attempt_id, **detail)
+                return 201, self._serialize(created[0]) | detail
             original = run("SELECT * FROM beacon_local.operations WHERE project = $1 AND request_id = $2",
                            self.project, request_id)[0]
             if digest != original["digest"]:
                 raise OperationError(409, "request_intent_conflict")
-            return 200, self._serialize(original)
+            events = run("""
+                SELECT detail->'publication' AS publication FROM beacon_local.events
+                WHERE project = $1 AND operation_id = $2 AND type = 'admitted'
+                ORDER BY sequence LIMIT 1
+                """, self.project, original["operation_id"])
+            stored = json.loads(events[0]["publication"]) if events and events[0]["publication"] else None
+            if stored != publication:
+                raise OperationError(409, "request_intent_conflict")
+            detail = {"publication": stored} if stored is not None else {}
+            return 200, self._serialize(original) | detail
 
     def lookup(self, operation_id):
         with self.database.transaction() as run:
@@ -106,6 +117,7 @@ class Operations:
             return [row["operation_id"] for row in run("""
                 SELECT operation_id FROM beacon_local.operations
                 WHERE project = $1 AND next_check_at <= clock_timestamp()
+                  AND hold_reason IS DISTINCT FROM 'dispatch_paused'
                 ORDER BY next_check_at, operation_id LIMIT 50
                 """, self.project)]
 
@@ -171,7 +183,7 @@ class Operations:
             row = self._row(run, operation_id, for_update=True)
             now = now_utc()
             due = timestamp(row["next_check_at"])
-            if due is None or due > now:
+            if due is None or due > now or row["hold_reason"] == "dispatch_paused":
                 return None
 
             approval = None

@@ -208,6 +208,13 @@ class Handler(BaseHTTPRequestHandler):
     def submit_operation(self, operations, request_id, digest, actor):
         return operations.submit(request_id, digest, actor=actor)
 
+    def submit_request(self, project, operations):
+        actor = self.require_role(project, "submitter")
+        body = self.read_body()
+        if set(body) != {"request_id", "digest"} or not matches(LABEL, body["request_id"]) or not matches(DIGEST, body["digest"]):
+            raise OperationError(400, "invalid_admission")
+        self.respond(*self.submit_operation(operations, body["request_id"], body["digest"], actor))
+
     def route(self):
         if self.command == "GET" and self.path == "/healthz":
             self.respond(200, {"status": "ok"})
@@ -234,11 +241,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raise OperationError(404, "route_not_found")
         elif not operation_id:
-            actor = self.require_role(project, "submitter")
-            body = self.read_body()
-            if set(body) != {"request_id", "digest"} or not matches(LABEL, body["request_id"]) or not matches(DIGEST, body["digest"]):
-                raise OperationError(400, "invalid_admission")
-            self.respond(*self.submit_operation(operations, body["request_id"], body["digest"], actor))
+            self.submit_request(project, operations)
         elif action == "approval":
             actor = self.require_role(project, "issuer")
             body = self.read_body()
