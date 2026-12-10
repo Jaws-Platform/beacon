@@ -8,11 +8,12 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from private_api import PrivateHandler, PrivateServer, load_grants
+from private_api import PrivateHandler, PrivateServer, load_ci_publishers, load_grants
 
 
 OPERATOR = "AROAABCDEFGHIJKLMN12"
 WORKER = "AROAABCDEFGHIJKLMN34"
+PUBLISHER = "AROAABCDEFGHIJKLMN56"
 OPERATION = "00000000-0000-0000-0000-000000000000"
 
 
@@ -85,6 +86,28 @@ class TestPrivateAPI(unittest.TestCase):
                                                       actor=OPERATOR + ":job-session")
         self.peer = b"different-client"
         self.assertEqual(self.request("GET", "orchard", "/" + OPERATION)[0], 403)
+
+    def test_publisher_has_only_bound_admission(self):
+        repo = "111111111111.dkr.ecr.us-east-1.amazonaws.com/weather"
+        self.server.grants["orchard"][PUBLISHER] = ["publisher"]
+        self.server.ci_publishers = load_ci_publishers(json.dumps({"orchard": {"service": {
+            "publisher_role_id": PUBLISHER, "source_repository": repo, "policy_revision": "reviewed-2",
+        }}}), self.server.grants)
+        publication = {"deployment": "service", "source_repository": repo, "policy_revision": "reviewed-2"}
+        body = {"request_id": "run-1", "digest": "sha256:" + "a" * 64, "publication": publication}
+        self.assertEqual(self.request("POST", "orchard", actor=PUBLISHER, body=json.dumps(body))[0], 201)
+        self.operations.submit.assert_called_once_with(
+            "run-1", body["digest"], actor=PUBLISHER + ":job-session", publication=publication,
+        )
+        for changed in ({"source_repository": repo + "/wrong"}, {"policy_revision": "older"}, {"deployment": "other"}):
+            with self.subTest(changed=changed):
+                wrong = body | {"publication": publication | changed}
+                self.assertIn(self.request("POST", "orchard", actor=PUBLISHER, body=json.dumps(wrong))[0], {403, 409})
+        self.assertEqual(self.request("POST", "orchard", actor=OPERATOR, body=json.dumps(body))[0], 403)
+        self.assertEqual(self.request("GET", "orchard", actor=PUBLISHER)[0], 403)
+        self.assertEqual(self.request("POST", "orchard", "/" + OPERATION + "/claim", actor=PUBLISHER, body="{}")[0], 403)
+        self.assertEqual(self.request("POST", "meadow", actor=PUBLISHER, body=json.dumps(body))[0], 403)
+        self.assertEqual(self.operations.submit.call_count, 1)
 
     def test_worker_principal_cannot_receive_another_project_or_permission(self):
         for bindings in ({"orchard": {WORKER: ["worker", "issuer"]}},

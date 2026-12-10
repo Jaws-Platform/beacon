@@ -47,6 +47,14 @@ exact mTLS client certificate and authorizes its IAM session assertion by
 project. Admissions, history, and cancellation are available to their
 specific grants. Ordinary Worker claims and reports return `dispatch_paused`.
 
+### CI image admission while paused
+
+The owner can provide optional `BEACON_CI_PUBLISHERS` bindings keyed by project and deployment. Each binding contains `publisher_role_id`, `source_repository`, and `policy_revision`. Give that role only the `publisher` grant and the exact private API project admission POST. A CI-enabled project uses publisher admission in place of the unbound legacy submission. It cannot share the canary project.
+
+Send the usual request ID and digest plus a `publication` object with `source_repository`, `deployment`, `policy_revision`, and optional `evidence_digest`. Beacon checks the authenticated publisher and protected binding and commits the publication with the admission event. An identical retry returns the original operation and publication. Changing the image or evidence under the same request ID is a conflict. The operation reports `dispatch_paused` and is neither due nor claimable. The evidence digest is an audit reference for later gate verification.
+
+
+
 Build the application and guarded PostgreSQL images for Linux ARM64 with
 `docker build --platform linux/arm64 .` and
 `docker build --platform linux/arm64 -f Dockerfile.postgres .`.

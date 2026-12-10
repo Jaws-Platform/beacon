@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from local_api import Handler, LABEL, database_dsn, required
+from local_api import DIGEST, Handler, LABEL, database_dsn, matches, required
 from local_operations import OperationError, Operations
 from local_postgres import Postgres
 from local_schema_version import check_startup
@@ -20,6 +20,7 @@ from private_canary import ROUTE as CANARY_ROUTE, UUID, aws_canary, config_from_
 
 
 ROLE_ID = re.compile(r"AROA[A-Z0-9]{12,28}")
+ECR_SOURCE = re.compile(r"(?P<account>[0-9]{12})\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+(?:[._/-][a-z0-9]+)*")
 SESSION_ID = re.compile(r"(AROA[A-Z0-9]{12,28}):[A-Za-z0-9_+=,.@-]{2,64}")
 READ_ROLES = frozenset({"reader", "submitter", "canceller", "issuer", "worker"})
 
@@ -33,17 +34,36 @@ def load_grants(serialized):
             raise ValueError("Invalid Beacon project or empty bindings")
         for principal, roles in bindings.items():
             if not ROLE_ID.fullmatch(principal) or not isinstance(roles, list) or not roles or any(
-                not isinstance(role, str) or role not in READ_ROLES | {"canary_operator"} for role in roles
+                not isinstance(role, str) or role not in READ_ROLES | {"canary_operator", "publisher"} for role in roles
             ):
                 raise ValueError("Beacon grants require IAM role IDs and known API roles")
-            if "worker" in roles and roles != ["worker"]:
-                raise ValueError("An API Worker cannot hold operator or issuer authority")
+            if any(role in roles and roles != [role] for role in ("worker", "publisher")):
+                raise ValueError("An API Worker or CI publisher cannot hold another API role")
     worker_ids = [principal for bindings in grants.values() for principal, roles in bindings.items()
-                  if roles in (["worker"], ["canary_operator"])]
+                  if roles in (["worker"], ["canary_operator"], ["publisher"])]
     configured_ids = [principal for bindings in grants.values() for principal in bindings]
     if any(configured_ids.count(principal) != 1 for principal in worker_ids):
-        raise ValueError("Each Worker or canary operator must be dedicated to one project")
+        raise ValueError("Each Worker, canary operator, or CI publisher must be dedicated to one project")
     return grants
+
+
+def load_ci_publishers(serialized, grants):
+    configured = json.loads(serialized)
+    if not isinstance(configured, dict):
+        raise ValueError("BEACON_CI_PUBLISHERS must be keyed by project and deployment")
+    for project, routes in configured.items():
+        if project not in grants or not isinstance(routes, dict) or not routes:
+            raise ValueError("CI publishers require a granted project and at least one deployment")
+        for deployment, route in routes.items():
+            if not LABEL.fullmatch(deployment) or not isinstance(route, dict) or set(route) != {
+                "publisher_role_id", "source_repository", "policy_revision",
+            }:
+                raise ValueError("Invalid CI publisher binding")
+            role, source, revision = (route[key] for key in ("publisher_role_id", "source_repository", "policy_revision"))
+            if (not matches(ROLE_ID, role) or grants[project].get(role) != ["publisher"]
+                    or not matches(ECR_SOURCE, source) or len(source) > 350 or not matches(LABEL, revision)):
+                raise ValueError("CI publisher requires a dedicated role, exact ECR repository and current policy revision")
+    return configured
 
 
 class PrivateHandler(Handler):
@@ -72,6 +92,29 @@ class PrivateHandler(Handler):
         else:
             canary.report(operation_id, body, actor)
             self.respond(204)
+
+    def submit_request(self, project, operations):
+        routes = getattr(self.server, "ci_publishers", {}).get(project)
+        if not routes:
+            return super().submit_request(project, operations)
+        actor = self.require_role(project, "publisher")
+        body = self.read_body()
+        if (set(body) != {"request_id", "digest", "publication"} or not matches(LABEL, body["request_id"])
+                or not matches(DIGEST, body["digest"]) or not isinstance(body["publication"], dict)):
+            raise OperationError(400, "invalid_image_publication")
+        publication = body["publication"]
+        fields = {"source_repository", "deployment", "policy_revision"}
+        if (set(publication) not in (fields, fields | {"evidence_digest"})
+                or not matches(LABEL, publication["deployment"])
+                or ("evidence_digest" in publication and not matches(DIGEST, publication["evidence_digest"]))):
+            raise OperationError(400, "invalid_image_publication")
+        route = routes.get(publication["deployment"])
+        if not route or route["publisher_role_id"] != actor.split(":", 1)[0]:
+            raise OperationError(403, "registry_not_enrolled")
+        if (publication["source_repository"] != route["source_repository"]
+                or publication["policy_revision"] != route["policy_revision"]):
+            raise OperationError(409, "publication_binding_changed")
+        self.respond(*operations.submit(body["request_id"], body["digest"], actor=actor, publication=publication))
 
     def submit_operation(self, operations, request_id, digest, actor):
         canary = getattr(self.server, "canary", None)
@@ -145,6 +188,9 @@ def main(env):
             schema_build = check_startup(run, managed_only=True)
         settings = SimpleNamespace(legacy_readback_enabled=False)
         canary_config = config_from_env(env)
+        ci_publishers = load_ci_publishers(env.get("BEACON_CI_PUBLISHERS", "{}"), grants)
+        if canary_config and canary_config["project"] in ci_publishers:
+            raise ValueError("The canary and CI publishing require distinct projects")
         operations = {
             project: Operations(database, SimpleNamespace(
                 project=project, poll_seconds=30, bake_seconds=1800,
@@ -171,6 +217,7 @@ def main(env):
         server.grants = grants
         server.operations = operations
         server.canary = canary
+        server.ci_publishers = ci_publishers
         server.tls = tls
         server.proxy_fingerprint = fingerprint
         while not stop.is_set():
