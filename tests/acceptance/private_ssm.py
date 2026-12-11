@@ -1,6 +1,8 @@
 """Exercise dispatch admission, leases, gate receipt and timeout on PostgreSQL."""
 
 import argparse
+import base64
+from datetime import datetime, timedelta, timezone
 import concurrent.futures
 import json
 from pathlib import Path
@@ -11,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from local_operations import OperationError, Operations
 from local_postgres import Postgres
 from private_api import load_held_promotions
+from private_promotion import Promotion, load_routes as load_execution_routes, valid_report
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -148,7 +151,52 @@ def run_test(dsn):
     assert ops.claim(timed_out, ssm_scope=SCOPE) is None
     assert ops.lookup(timed_out)["hold_reason"] == "ssm_qualification_timed_out"
     assert not ops.due(ssm_scope=SCOPE)
-    print("Verified PostgreSQL single run, lost wake reconciliation, checked gate receipt, held promotion and timeout.")
+    assert ops.cancel(timed_out)[1]["status"] == "cancelled"
+    now = datetime.now(timezone.utc)
+    utc = lambda value: value.isoformat().replace("+00:00", "Z")
+    approval = {"project": "weather", "operation_id": operation, "approval_id": "11111111-2222-4333-8444-555555555555",
+                "digest": DIGEST, "held_policy_digest": binding["policy_digest"],
+                "execution_binding_digest": "sha256:" + "1" * 64, "strength_evidence_digest": "sha256:" + "2" * 64,
+                "approved_at": utc(now - timedelta(seconds=1)), "execute_before": utc(now + timedelta(minutes=10)),
+                "recover_before": utc(now + timedelta(minutes=20))}
+    envelope = {"worker_arn": SCOPE["worker_arn"],
+                "payload": base64.b64encode(json.dumps(approval).encode()).decode(),
+                "signature": base64.b64encode(b"s" * 64).decode()}
+    [route] = load_execution_routes(json.dumps({"weather": envelope}),
+                                    {"weather": {SCOPE["worker_role_id"]: ["worker"]}}, [binding], "us-east-1").values()
+    clock = [now]
+    promotion = Promotion(ops, route, now=lambda: clock[0])
+    assert not promotion.due() and promotion.claim() is None
+    with database.transaction() as run:
+        promotion.enroll(run)
+        promotion.enroll(run)
+    expect_error(lambda: ops.submit("competing-development", DIGEST, publication=PUBLICATION, ssm_scope=SCOPE),
+                 "production_execution_must_be_reconciled")
+    assert promotion.due()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        [claim] = [result for result in pool.map(lambda _: promotion.claim(), range(3)) if result]
+    assert claim["phase"] == "forward" and claim["execution_id"] == "" and not promotion.due()
+    clock[0] += timedelta(seconds=76)
+    retry = Promotion(ops, route, now=lambda: clock[0]).claim()
+    assert retry["client_token"] == claim["client_token"] and retry["version"] == claim["version"] + 1
+    produced = {"promotion": True, "approval_id": approval["approval_id"], "phase": "forward",
+                "version": claim["version"], "execution_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+                "outcome": "failed", "evidence_digest": ""}
+    assert valid_report(produced)
+    expect_error(lambda: promotion.report(produced), "stale_promotion_claim")
+    promotion.report(produced | {"version": retry["version"]})
+    recovery = promotion.claim()
+    assert recovery["phase"] == "recovery" and recovery["client_token"] != retry["client_token"]
+    assert recovery["forward_execution_id"] == produced["execution_id"]
+    report = produced | {"phase": "recovery", "version": recovery["version"], "outcome": "passed",
+                         "execution_id": "bbbbbbbb-1111-2222-3333-cccccccccccc", "evidence_digest": "sha256:" + "f" * 64}
+    assert valid_report(report) and not valid_report(report | {"evidence_digest": ""})
+    promotion.report(report)
+    assert not promotion.due() and promotion.claim() is None
+    assert ops.lookup(operation)["status"] == "completed" and ops.lookup(operation)["next_check_at"] is None
+    assert ops.events(operation)[-1]["detail"]["state"] == "recovered"
+    assert submit("development-after-recovery")
+    print("Verified PostgreSQL single run, lost wake, held promotion, exclusive execution, and durable recovery.")
 
 
 if __name__ == "__main__":

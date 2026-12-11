@@ -8,7 +8,7 @@ COPY requirements.txt .
 RUN python -m pip install --disable-pip-version-check --no-cache-dir \
     --only-binary=:all: --require-hashes -r requirements.txt
 COPY beacon.py .
-COPY private_api.py private_canary.py private_ssm.py local_api.py local_operations.py local_postgres.py local_schema_version.py local_schema.sql legacy_readback.py .
+COPY private_promotion.py private_api.py private_canary.py private_ssm.py local_api.py local_operations.py local_postgres.py local_schema_version.py local_schema.sql legacy_readback.py .
 COPY private_schema_release.json .
 USER 65532:65532
 ENTRYPOINT ["python", "-m", "beacon"]

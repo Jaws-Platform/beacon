@@ -17,6 +17,7 @@ from local_operations import OperationError, Operations
 from local_postgres import Postgres
 from local_schema_version import check_startup
 from private_canary import ROUTE as CANARY_ROUTE, UUID, aws_canary, config_from_env
+from private_promotion import Promotion, load_routes as load_promotion_routes, valid_report as valid_promotion_report
 from private_ssm import load_routes, valid_report as valid_ssm_report, wake_due as wake_ssm_due
 
 
@@ -147,13 +148,28 @@ class PrivateHandler(Handler):
             return super().route()
         project, operation_id, action = match["project"], match["id"], match["action"]
         route = getattr(self.server, "ssm_routes", {}).get(project)
-        if not route or not UUID.fullmatch(operation_id):
+        promotion = getattr(self.server, "promotions", {}).get(project)
+        if not (route or promotion) or not UUID.fullmatch(operation_id):
             return super().route()
-        role = self.require_role(project, "worker")
-        if role.split(":", 1)[0] != route.worker_role_id:
-            raise OperationError(403, "forbidden")
+        role = self.require_role(project, "worker").split(":", 1)[0]
         operations = self.operations_for(project)
         body = self.read_body()
+        if "promotion" in body:
+            if not promotion or promotion.route.operation != operation_id:
+                raise OperationError(404, "promotion_not_enrolled")
+            if role != promotion.route.worker_role_id:
+                raise OperationError(403, "forbidden")
+            if action == "claim" and set(body) == {"promotion"} and body["promotion"] is True:
+                claim = promotion.claim()
+                self.respond(200 if claim else 204, claim)
+            elif action == "report" and valid_promotion_report(body):
+                promotion.report(body)
+                self.respond(204)
+            else:
+                raise OperationError(400, "invalid_promotion_message")
+            return
+        if not route or role != route.worker_role_id:
+            raise OperationError(403, "forbidden")
         if action == "claim":
             if body:
                 raise OperationError(400, "invalid_claim")
@@ -270,7 +286,12 @@ def main(env):
         ci_publishers = load_ci_publishers(env.get("BEACON_CI_PUBLISHERS", "{}"), grants)
         ssm_routes = load_routes(env.get("BEACON_SSM_ROUTES", "{}"), grants, ci_publishers,
                                  env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION"))
-        if canary_config and canary_config["project"] in ci_publishers:
+        promotion_routes = load_promotion_routes(
+            env.get("BEACON_PROMOTION_EXECUTIONS", "{}"), grants, held_promotions,
+            env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION"))
+        if set(route.worker_arn for route in promotion_routes.values()) & set(route.worker_arn for route in ssm_routes.values()):
+            raise ValueError("Production execution requires its own numbered Worker version")
+        if canary_config and (canary_config["project"] in ci_publishers or canary_config["project"] in promotion_routes):
             raise ValueError("The canary and CI publishing require distinct projects")
         operations = {
             project: Operations(database, SimpleNamespace(
@@ -301,15 +322,19 @@ def main(env):
         server.canary = canary
         server.ci_publishers = ci_publishers
         server.ssm_routes = ssm_routes
+        server.promotions = {project: Promotion(operations[project], route) for project, route in promotion_routes.items()}
         server.tls = tls
         server.proxy_fingerprint = fingerprint
         if held_promotions:
             with database.transaction() as run:
                 for binding in held_promotions:
                     operations[binding["project"]].record_held_promotion(run, binding)
+        for promotion in server.promotions.values():
+            with database.transaction() as run:
+                promotion.enroll(run)
         poller = None
-        if ssm_routes:
-            poller = threading.Thread(target=wake_ssm_due, args=(operations, ssm_routes, stop), daemon=True)
+        if ssm_routes or server.promotions:
+            poller = threading.Thread(target=wake_ssm_due, args=(operations, ssm_routes, stop, server.promotions), daemon=True)
             poller.start()
         try:
             while not stop.is_set():
