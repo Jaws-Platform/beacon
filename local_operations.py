@@ -12,6 +12,11 @@ class OperationError(RuntimeError):
         self.code = code
 
 
+SSM_RUN_TIMEOUT = timedelta(minutes=20)
+SSM_HELD = "ssm_qualification_timed_out"
+SSM_FAILED = "ssm_gate_failed"
+
+
 PUBLIC_FIELDS = (
     "project", "operation_id", "request_id", "digest", "attempt_id", "status",
     "hold_reason", "next_check_at", "provider_action_id", "healthy_since", "last_observed_at",
@@ -54,38 +59,58 @@ class Operations:
     def _serialize(self, row):
         return {key: row[key] for key in PUBLIC_FIELDS}
 
-    def submit(self, request_id, digest, *, actor="submitter", publication=None):
+    def _admission(self, run, operation_id):
+        events = run("""
+            SELECT detail FROM beacon_local.events
+            WHERE project = $1 AND operation_id = $2 AND type = 'admitted'
+            ORDER BY sequence LIMIT 1
+            """, self.project, operation_id)
+        return json.loads(events[0]["detail"]) if events else {}
+
+    def _reserve_ssm_slot(self, run, request_id):
+        run("SELECT pg_advisory_xact_lock(hashtext($1), hashtext('jaws-private-ssm'))", self.project)
+        if run("""
+                SELECT 1 FROM beacon_local.operations AS operation
+                WHERE operation.project = $1 AND operation.request_id <> $2
+                  AND operation.next_check_at IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM beacon_local.events AS event
+                              WHERE event.project = operation.project AND event.operation_id = operation.operation_id
+                                AND event.type = 'admitted' AND event.detail ? 'ssm_scope')
+                  AND NOT EXISTS (SELECT 1 FROM beacon_local.operations AS original
+                                  WHERE original.project = $1 AND original.request_id = $2)
+                """, self.project, request_id):
+            raise OperationError(409, "ssm_run_already_active")
+
+    def submit(self, request_id, digest, *, actor="submitter", publication=None, ssm_scope=None):
         operation_id, attempt_id = str(uuid4()), str(uuid4())
         with self.database.transaction() as run:
             if self.legacy_admission_guard and run("""
                 SELECT 1 FROM beacon_legacy.items WHERE project = $1 AND request_id = $2 AND kind = 'release'
             """, self.project, request_id):
                 raise OperationError(409, "legacy_request_id_reserved")
+            if ssm_scope is not None:
+                self._reserve_ssm_slot(run, request_id)
             created = run("""
                 INSERT INTO beacon_local.operations (project, operation_id, request_id, digest,
                                                      attempt_id, status, next_check_at, hold_reason)
                 VALUES ($1, $2, $3, $4, $5, 'admitted', clock_timestamp(), $6)
                 ON CONFLICT (project, request_id) DO NOTHING RETURNING *
                 """, self.project, operation_id, request_id, digest, attempt_id,
-                "dispatch_paused" if publication is not None else None)
+                "dispatch_paused" if publication is not None and ssm_scope is None else None)
             if created:
                 if self.schema_build == 2:
                     run("""UPDATE beacon_local.operations SET admitted_schema_version = 2
                            WHERE project = $1 AND operation_id = $2""", self.project, operation_id)
                 detail = {"publication": publication} if publication is not None else {}
+                scope = {"ssm_scope": ssm_scope} if ssm_scope is not None else {}
                 self._event(run, operation_id, "admitted", actor=actor, request_id=request_id,
-                            digest=digest, attempt_id=attempt_id, **detail)
+                            digest=digest, attempt_id=attempt_id, **detail, **scope)
                 return 201, self._serialize(created[0]) | detail
             original = run("SELECT * FROM beacon_local.operations WHERE project = $1 AND request_id = $2",
                            self.project, request_id)[0]
             if digest != original["digest"]:
                 raise OperationError(409, "request_intent_conflict")
-            events = run("""
-                SELECT detail->'publication' AS publication FROM beacon_local.events
-                WHERE project = $1 AND operation_id = $2 AND type = 'admitted'
-                ORDER BY sequence LIMIT 1
-                """, self.project, original["operation_id"])
-            stored = json.loads(events[0]["publication"]) if events and events[0]["publication"] else None
+            stored = self._admission(run, original["operation_id"]).get("publication")
             if stored != publication:
                 raise OperationError(409, "request_intent_conflict")
             detail = {"publication": stored} if stored is not None else {}
@@ -112,14 +137,26 @@ class Operations:
                 """, self.project, operation_id)
             return [{**row, "sequence": int(row["sequence"]), "detail": json.loads(row["detail"])} for row in rows]
 
-    def due(self):
+    def due(self, *, ssm_scope=None):
+        scope_test = "event.detail ? 'ssm_scope'"
+        exists = "NOT EXISTS"
+        params = (self.project,)
+        if ssm_scope is not None:
+            scope_test = "event.detail->'ssm_scope' = $2::jsonb"
+            exists = "EXISTS"
+            params += (json.dumps(ssm_scope),)
         with self.database.transaction() as run:
-            return [row["operation_id"] for row in run("""
-                SELECT operation_id FROM beacon_local.operations
+            return [row["operation_id"] for row in run(f"""
+                SELECT operation_id FROM beacon_local.operations AS operation
                 WHERE project = $1 AND next_check_at <= clock_timestamp()
                   AND hold_reason IS DISTINCT FROM 'dispatch_paused'
+                  AND hold_reason IS DISTINCT FROM 'ssm_qualification_timed_out'
+                  AND hold_reason IS DISTINCT FROM 'ssm_gate_failed'
+                  AND {exists} (SELECT 1 FROM beacon_local.events AS event
+                                 WHERE event.project = operation.project AND event.operation_id = operation.operation_id
+                                   AND event.type = 'admitted' AND {scope_test})
                 ORDER BY next_check_at, operation_id LIMIT 50
-                """, self.project)]
+                """, *params)]
 
     def cancel(self, operation_id, *, actor="canceller"):
         with self.database.transaction() as run:
@@ -178,12 +215,21 @@ class Operations:
                         WHERE project = $1 AND operation_id = $2
                         """, self.project, operation_id)
 
-    def claim(self, operation_id):
+    def claim(self, operation_id, *, ssm_scope=None):
         with self.database.transaction() as run:
             row = self._row(run, operation_id, for_update=True)
+            if self._admission(run, operation_id).get("ssm_scope") != ssm_scope:
+                return None
             now = now_utc()
             due = timestamp(row["next_check_at"])
-            if due is None or due > now or row["hold_reason"] == "dispatch_paused":
+            if due is None or due > now or row["hold_reason"] in ("dispatch_paused", SSM_HELD, SSM_FAILED):
+                return None
+            if ssm_scope is not None and now >= timestamp(row["created_at"]) + SSM_RUN_TIMEOUT:
+                run("""
+                    UPDATE beacon_local.operations SET hold_reason = $3, claim_action = NULL
+                    WHERE project = $1 AND operation_id = $2
+                    """, self.project, operation_id, SSM_HELD)
+                self._event(run, operation_id, SSM_HELD, attempt_id=row["attempt_id"])
                 return None
 
             approval = None
@@ -216,15 +262,55 @@ class Operations:
                 now + self.claim_interval, status, reason)
             self._event(run, operation_id, "claimed", action=action, claim_version=claim_version,
                         attempt_id=row["attempt_id"])
-            return {
+            claim = {
                 "action": action, "claim_version": claim_version, "attempt_id": row["attempt_id"],
                 "digest": row["digest"], "operation_id": operation_id, "project": self.project,
                 "approval": {key: approval[key] for key in ("payload", "signature")} if approval else None,
             }
+            if ssm_scope is not None:
+                claim["ssm_scope"] = ssm_scope
+            return claim
+
+    def report_ssm(self, operation_id, report, ssm_scope):
+        with self.database.transaction() as run:
+            row = self._row(run, operation_id, for_update=True)
+            now = now_utc()
+            if self._admission(run, operation_id).get("ssm_scope") != ssm_scope:
+                raise OperationError(409, "ssm_scope_changed")
+            if (row["claim_action"] not in ("deploy", "reconcile_deploy")
+                    or report["attempt_id"] != row["attempt_id"]
+                    or report["claim_version"] != int(row["claim_version"])
+                    or now >= timestamp(row["next_check_at"])
+                    or now >= timestamp(row["created_at"]) + SSM_RUN_TIMEOUT):
+                raise OperationError(409, "stale_claim")
+            if report["observed_digest"] != row["digest"]:
+                raise OperationError(409, "deployed_digest_mismatch")
+            if row["status"] == "cancelling":
+                self._finish_cancellation(run, row, report["revision"], observed_at=now)
+                return
+            if report["gate_outcome"] == "failed":
+                run("""
+                    UPDATE beacon_local.operations SET status = 'baking', hold_reason = $3,
+                        last_observed_at = $4, next_check_at = $4, provider_action_id = $5,
+                        claim_action = NULL, claim_approval_id = NULL
+                    WHERE project = $1 AND operation_id = $2
+                    """, self.project, operation_id, SSM_FAILED, now, report["revision"])
+                self._event(run, operation_id, SSM_FAILED, **report)
+                return
+            run("""
+                UPDATE beacon_local.operations SET status = 'completed', hold_reason = NULL,
+                    last_observed_at = $3, next_check_at = NULL, provider_action_id = $4,
+                    claim_action = NULL, claim_approval_id = NULL
+                WHERE project = $1 AND operation_id = $2
+                """, self.project, operation_id, now, report["revision"])
+            self._event(run, operation_id, "ssm_gate_passed", **report)
+            self._event(run, operation_id, "completed", digest=row["digest"], attempt_id=row["attempt_id"])
 
     def report(self, operation_id, report):
         with self.database.transaction() as run:
             row = self._row(run, operation_id, for_update=True)
+            if self._admission(run, operation_id).get("ssm_scope") is not None:
+                raise OperationError(409, "ssm_report_required")
             now = now_utc()
             action = row["claim_action"]
             if (not action or report["attempt_id"] != row["attempt_id"]

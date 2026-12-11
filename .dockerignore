@@ -3,6 +3,7 @@
 !beacon.py
 !private_api.py
 !private_canary.py
+!private_ssm.py
 !local_api.py
 !local_operations.py
 !local_postgres.py

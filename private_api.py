@@ -12,11 +12,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from local_api import DIGEST, Handler, LABEL, database_dsn, matches, required
+from local_api import DIGEST, Handler, LABEL, OPERATION_PATH, database_dsn, matches, required
 from local_operations import OperationError, Operations
 from local_postgres import Postgres
 from local_schema_version import check_startup
 from private_canary import ROUTE as CANARY_ROUTE, UUID, aws_canary, config_from_env
+from private_ssm import load_routes, valid_report as valid_ssm_report, wake_due as wake_ssm_due
 
 
 ROLE_ID = re.compile(r"AROA[A-Z0-9]{12,28}")
@@ -78,7 +79,7 @@ class PrivateHandler(Handler):
         match = CANARY_ROUTE.fullmatch(self.path) if self.command == "POST" else None
         canary = getattr(self.server, "canary", None)
         if not match or not canary:
-            return super().route()
+            return self.route_ssm()
         project, operation_id, action = match.group("project", "operation_id", "action")
         if project != canary.config["project"] or not UUID.fullmatch(operation_id):
             raise OperationError(404, "route_not_found")
@@ -92,6 +93,30 @@ class PrivateHandler(Handler):
         else:
             canary.report(operation_id, body, actor)
             self.respond(204)
+
+    def route_ssm(self):
+        match = OPERATION_PATH.fullmatch(self.path) if self.command == "POST" else None
+        if not match or match["action"] not in ("claim", "report"):
+            return super().route()
+        project, operation_id, action = match["project"], match["id"], match["action"]
+        route = getattr(self.server, "ssm_routes", {}).get(project)
+        if not route or not UUID.fullmatch(operation_id):
+            return super().route()
+        role = self.require_role(project, "worker")
+        if role.split(":", 1)[0] != route.worker_role_id:
+            raise OperationError(403, "forbidden")
+        operations = self.operations_for(project)
+        body = self.read_body()
+        if action == "claim":
+            if body:
+                raise OperationError(400, "invalid_claim")
+            claim = operations.claim(operation_id, ssm_scope=route.scope())
+            self.respond(200 if claim else 204, claim)
+        elif valid_ssm_report(body):
+            operations.report_ssm(operation_id, body, route.scope())
+            self.respond(204)
+        else:
+            raise OperationError(400, "invalid_ssm_report")
 
     def submit_request(self, project, operations):
         routes = getattr(self.server, "ci_publishers", {}).get(project)
@@ -114,7 +139,13 @@ class PrivateHandler(Handler):
         if (publication["source_repository"] != route["source_repository"]
                 or publication["policy_revision"] != route["policy_revision"]):
             raise OperationError(409, "publication_binding_changed")
-        self.respond(*operations.submit(body["request_id"], body["digest"], actor=actor, publication=publication))
+        private_route = getattr(self.server, "ssm_routes", {}).get(project)
+        intent = {"publication": publication, "actor": actor}
+        if private_route and private_route.accepts(publication):
+            if "evidence_digest" not in publication:
+                raise OperationError(400, "image_evidence_required")
+            intent["ssm_scope"] = private_route.scope()
+        self.respond(*operations.submit(body["request_id"], body["digest"], **intent))
 
     def submit_operation(self, operations, request_id, digest, actor):
         canary = getattr(self.server, "canary", None)
@@ -189,12 +220,15 @@ def main(env):
         settings = SimpleNamespace(legacy_readback_enabled=False)
         canary_config = config_from_env(env)
         ci_publishers = load_ci_publishers(env.get("BEACON_CI_PUBLISHERS", "{}"), grants)
+        ssm_routes = load_routes(env.get("BEACON_SSM_ROUTES", "{}"), grants, ci_publishers,
+                                 env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION"))
         if canary_config and canary_config["project"] in ci_publishers:
             raise ValueError("The canary and CI publishing require distinct projects")
         operations = {
             project: Operations(database, SimpleNamespace(
                 project=project, poll_seconds=30, bake_seconds=1800,
-                max_observation_gap_seconds=120, claim_seconds=60, legacy_admission_guard_enabled=False,
+                max_observation_gap_seconds=120, claim_seconds=120 if project in ssm_routes else 60,
+                legacy_admission_guard_enabled=False,
             ), schema_build=schema_build)
             for project in grants
         }
@@ -218,7 +252,17 @@ def main(env):
         server.operations = operations
         server.canary = canary
         server.ci_publishers = ci_publishers
+        server.ssm_routes = ssm_routes
         server.tls = tls
         server.proxy_fingerprint = fingerprint
-        while not stop.is_set():
-            server.handle_request()
+        poller = None
+        if ssm_routes:
+            poller = threading.Thread(target=wake_ssm_due, args=(operations, ssm_routes, stop), daemon=True)
+            poller.start()
+        try:
+            while not stop.is_set():
+                server.handle_request()
+        finally:
+            stop.set()
+            if poller:
+                poller.join(timeout=8)

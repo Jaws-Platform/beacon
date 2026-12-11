@@ -51,7 +51,7 @@ specific grants. Ordinary Worker claims and reports return `dispatch_paused`.
 
 The owner can provide optional `BEACON_CI_PUBLISHERS` bindings keyed by project and deployment. Each binding contains `publisher_role_id`, `source_repository`, and `policy_revision`. Give that role only the `publisher` grant and the exact private API project admission POST. A CI-enabled project uses publisher admission in place of the unbound legacy submission. It cannot share the canary project.
 
-Send the usual request ID and digest plus a `publication` object with `source_repository`, `deployment`, `policy_revision`, and optional `evidence_digest`. Beacon checks the authenticated publisher and protected binding and commits the publication with the admission event. An identical retry returns the original operation and publication. Changing the image or evidence under the same request ID is a conflict. The operation reports `dispatch_paused` and is neither due nor claimable. The evidence digest is an audit reference for later gate verification.
+Send the usual request ID and digest plus a `publication` object with `source_repository`, `deployment`, `policy_revision`, and optional `evidence_digest`. Beacon checks the authenticated publisher and protected binding and commits the publication with the admission event. An identical retry returns the original operation and publication. Changing the image or evidence under the same request ID is a conflict. Without an enrolled SSM route, the operation reports `dispatch_paused` and is neither due nor claimable. The evidence digest is an audit reference for later gate verification.
 
 
 
@@ -62,6 +62,31 @@ The PostgreSQL image requires a hard NFS mount, an owner-controlled S3 writer
 grant, and either explicit empty-store bootstrap or the expected retained
 installation and database identity. Its normal runtime user cannot change
 schema or rewrite history.
+
+### Private SSM qualification
+
+An optional `BEACON_SSM_ROUTES` object keyed by project enables one enrolled
+CI deployment per configured project. Each route supplies `deployment`,
+`binding_digest` (the SHA-256 of the exact Worker enrollment JSON bytes), and
+`worker_arn` (the reviewed regional numeric Lambda version ARN). Beacon
+resolves its publisher, repository and revision from the existing CI binding.
+The route requires one dedicated Worker and CI publication evidence. The
+general dispatcher stays disabled.
+
+Beacon records the protected Worker and route binding with each new submission.
+Previously paused submissions stay held. A new CI run can enter only once
+while the project has an active qualification. A matching private Worker claims
+through the regular claim and report endpoints. Each later wake keeps the
+original attempt and only reconciles a previously issued Apply. Completion
+requires a receipt for the exact digest from the offline gate. A missing receipt
+holds the run, and after twenty minutes the attempt needs reconciliation
+before another can proceed. The stored receipt identifies the running revision,
+gate command and evidence checksum. Completion covers this one enrolled
+target. A separate stage needs its own promotion and recovery authority.
+
+Run `python3 tests/acceptance/private_ssm.py --disposable-dsn <dsn>` against a
+disposable local PostgreSQL database to verify the scoped admission and retry
+contract.
 
 ### One-operation canary
 
