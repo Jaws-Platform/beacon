@@ -1,4 +1,4 @@
-FROM postgres:15@sha256:424e79b81868f5fc5cf515eaeac69d288692ebcca7db86d98f91b50d4bce64bb
+FROM postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
 
 WORKDIR /app
 COPY requirements.txt .
