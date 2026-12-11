@@ -1,5 +1,16 @@
 # shellcheck shell=bash
 # Sourced by the PostgreSQL entrypoint before it writes to /database.
+readonly STORAGE_POSTGRES_MAJOR=15
+
+storage_postgres_binary() {
+    local version
+    if ! version=$(postgres --version) ||
+       [[ "$version" != "postgres (PostgreSQL) ${STORAGE_POSTGRES_MAJOR}."* ]]; then
+        printf 'Database startup denied: PostgreSQL server major must be %s\n' "$STORAGE_POSTGRES_MAJOR" >&2
+        return 78
+    fi
+}
+
 storage_hard_nfs() {
     local mounts=$1 mountpoint=$2
     if ! awk -v path="$mountpoint" '
@@ -24,7 +35,7 @@ storage_database_identity() {
     if [[ ! -f "$volume/installation" || ! -f "$volume/pgdata/PG_VERSION" || -L "$volume/installation" ||
           -L "$volume/pgdata" || -L "$volume/pgdata/PG_VERSION" || -L "$volume/pgdata/global" ||
           -L "$volume/pgdata/global/pg_control" ]] ||
-       [[ $(cat "$volume/installation") != "$installation" || $(cat "$volume/pgdata/PG_VERSION") != 15 ]]; then
+       [[ $(cat "$volume/installation") != "$installation" || $(cat "$volume/pgdata/PG_VERSION") != "$STORAGE_POSTGRES_MAJOR" ]]; then
         echo 'Database startup denied: installation marker or PostgreSQL major version differs' >&2
         return 78
     fi
