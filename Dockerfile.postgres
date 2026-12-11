@@ -1,4 +1,4 @@
-FROM postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+FROM postgres:15@sha256:424e79b81868f5fc5cf515eaeac69d288692ebcca7db86d98f91b50d4bce64bb
 
 WORKDIR /app
 COPY requirements.txt .
@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3-venv \
     && /opt/beacon-python/bin/pip install --no-cache-dir --require-hashes -r requirements.txt \
     && rm -rf /var/lib/apt/lists/*
 COPY rehearsal/storage_guard.sh /app/storage_guard.sh
+RUN /bin/bash -c 'source /app/storage_guard.sh && storage_postgres_binary'
 COPY postgres/ /app/postgres/
 COPY local_schema.sql /app/local_schema.sql
 COPY --chmod=0755 postgres/initialize.sh /docker-entrypoint-initdb.d/10-beacon.sh

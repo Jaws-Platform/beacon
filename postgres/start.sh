@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source /app/storage_guard.sh
+storage_postgres_binary
 
 export PGDATA=/database/pgdata
 export POSTGRES_INITDB_ARGS='--auth-host=scram-sha-256 --auth-local=peer'
