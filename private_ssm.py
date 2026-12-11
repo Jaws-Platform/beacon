@@ -69,7 +69,7 @@ def valid_report(body):
             and matches(DIGEST, body["gate_evidence_digest"]))
 
 
-def wake_due(operations, routes, stop):
+def wake_due(operations, routes, stop, promotions=None):
     import boto3
     from botocore.config import Config
     from botocore.exceptions import BotoCoreError, ClientError
@@ -90,4 +90,15 @@ def wake_due(operations, routes, stop):
                         LOG.warning("Worker rejected wake project=%s operation=%s", project, operation)
             except (BotoCoreError, ClientError, DatabaseError):
                 LOG.warning("Private SSM wake unavailable project=%s", project)
+        for project, promotion in (promotions or {}).items():
+            if stop.is_set():
+                return
+            try:
+                if promotion.due():
+                    wake = json.dumps({"project": project, "operation_id": promotion.route.operation}).encode()
+                    result = client.invoke(FunctionName=promotion.route.worker_arn, InvocationType="Event", Payload=wake)
+                    if result["StatusCode"] != 202:
+                        LOG.warning("Worker rejected promotion wake project=%s", project)
+            except (BotoCoreError, ClientError, DatabaseError):
+                LOG.warning("Private promotion wake unavailable project=%s", project)
         stop.wait(5)

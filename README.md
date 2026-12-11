@@ -105,6 +105,34 @@ Replaying identical configuration reuses the held stage. A conflicting binding
 fails startup. This registration carries no execution authority. The operation
 stays completed for Development and no wake or approval is scheduled.
 
+### Governed promotion execution
+
+A Tooling owner can add one `BEACON_PROMOTION_EXECUTIONS` entry per project
+after independently reviewing its held binding, strength evidence and recovery.
+Each entry supplies a numbered `worker_arn`, plus a base64 `payload` and
+`signature`. The UTF-8 payload contains exactly `project`, `operation_id`,
+`approval_id` (a unique UUID), `digest`, `held_policy_digest`,
+`execution_binding_digest`, `strength_evidence_digest`, `approved_at`,
+`execute_before` and `recover_before`. Use `sha256:` digests and UTC timestamps
+ending in `Z`. Sign the exact payload bytes with the approved owner's Ed25519
+key. The Worker verifies the signature against its protected key enrollment
+before requesting AWS effects. The execution binding digest is the SHA-256 of
+the exact Worker configuration bytes, including its pinned forward and recovery
+runbooks.
+
+Beacon registers the authorization against the prior completed Development event
+and preserves that result. It uses the existing private claim and report paths,
+with a promotion discriminator, for a separate append-only execution journal.
+Duplicate wakes share a leased attempt and deterministic AWS token. Beacon
+schedules recovery after a confirmed terminal forward failure. Uncertain
+expired execution stays held for operator reconciliation. A project with an
+active or unresolved promotion cannot launch another private SSM qualification.
+
+Leave the execution map empty for a stage awaiting manual approval. Keep the
+corresponding Worker version, proxy role, document and Automation role bindings
+under owner control. Use an operator recovery procedure before replacing the
+binding of an active stage.
+
 ### One-operation canary
 
 The optional `BEACON_CANARY_CONFIG` enables a dedicated qualification route while

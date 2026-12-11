@@ -69,6 +69,13 @@ class Operations:
 
     def _reserve_ssm_slot(self, run, request_id):
         run("SELECT pg_advisory_xact_lock(hashtext($1), hashtext('jaws-private-ssm'))", self.project)
+        if run("""SELECT 1 FROM (
+                    SELECT DISTINCT ON (operation_id) detail FROM beacon_local.events
+                    WHERE project = $1 AND type = 'promotion_execution_state' ORDER BY operation_id, sequence DESC
+                  ) AS promotion WHERE promotion.detail->>'state' IN ('active','held')
+                    AND NOT EXISTS (SELECT 1 FROM beacon_local.operations WHERE project = $1 AND request_id = $2)
+                """, self.project, request_id):
+            raise OperationError(409, "production_execution_must_be_reconciled")
         if run("""
                 SELECT 1 FROM beacon_local.operations AS operation
                 WHERE operation.project = $1 AND operation.request_id <> $2

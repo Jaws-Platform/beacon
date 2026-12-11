@@ -11,3 +11,4 @@
 !local_schema.sql
 !legacy_readback.py
 !private_schema_release.json
+!private_promotion.py
