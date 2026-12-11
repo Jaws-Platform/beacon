@@ -67,6 +67,53 @@ def load_ci_publishers(serialized, grants):
     return configured
 
 
+
+def load_held_promotions(serialized, grants):
+    bindings = json.loads(serialized)
+    if not isinstance(bindings, list):
+        raise ValueError("BEACON_HELD_PROMOTIONS must be an array of protected stage bindings")
+    keys = set()
+    for binding in bindings:
+        if not isinstance(binding, dict) or set(binding) != {
+            "project", "operation_id", "digest", "deployment", "policy_revision", "policy_digest",
+            "development", "target",
+        }:
+            raise ValueError("Invalid held promotion binding fields")
+        development, target = binding["development"], binding["target"]
+        if not isinstance(development, dict) or set(development) != {
+            "attempt_id", "policy_revision", "source_repository", "build_evidence_digest", "gate_evidence_digest",
+        } or not isinstance(target, dict) or set(target) != {
+            "account_id", "region", "instance_id", "repository",
+        }:
+            raise ValueError("Held promotion requires the exact Development evidence and Production target")
+        project, operation = binding["project"], binding["operation_id"]
+        if (not matches(LABEL, project) or project not in grants or not matches(UUID, operation)
+                or not matches(UUID, development["attempt_id"])
+                or not all(matches(LABEL, value) for value in (
+                    binding["deployment"], binding["policy_revision"], development["policy_revision"],
+                ))
+                or not all(matches(DIGEST, value) for value in (
+                    binding["digest"], binding["policy_digest"], development["build_evidence_digest"],
+                    development["gate_evidence_digest"],
+                ))):
+            raise ValueError("Held promotion requires an enrolled project, exact operation, digest and evidence")
+        source = (ECR_SOURCE.fullmatch(development["source_repository"])
+                  if isinstance(development["source_repository"], str) else None)
+        if (not source or not matches(ECR_SOURCE, target["repository"])
+                or not matches(re.compile(r"[0-9]{12}"), target["account_id"])
+                or not matches(re.compile(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+"), target["region"])
+                or not matches(re.compile(r"i-(?:[a-f0-9]{8}|[a-f0-9]{17})"), target["instance_id"])
+                or not target["repository"].startswith(
+                    f'{target["account_id"]}.dkr.ecr.{target["region"]}.amazonaws.com/'
+                )
+                or target["account_id"] == source["account"]):
+            raise ValueError("Held promotion requires an exact Production repository and a distinct workload account")
+        key = project, operation
+        if key in keys:
+            raise ValueError("Only one held Production binding may be supplied per operation")
+        keys.add(key)
+    return sorted(bindings, key=lambda entry: (entry["project"], entry["operation_id"]))
+
 class PrivateHandler(Handler):
     def dispatch(self):
         peer = self.connection.getpeercert(binary_form=True)
@@ -213,6 +260,7 @@ def main(env):
             raise ValueError("Provide a valid API port and proxy SHA-256 certificate fingerprint")
         grants = load_grants(required(env, "BEACON_PROJECT_GRANTS"))
         tls = tls_context(env)
+        held_promotions = load_held_promotions(env.get("BEACON_HELD_PROMOTIONS", "[]"), grants)
         database = Postgres(database_dsn(env))
         with database.transaction(read_only=True) as run:
             verify_runtime_role(run)
@@ -255,6 +303,10 @@ def main(env):
         server.ssm_routes = ssm_routes
         server.tls = tls
         server.proxy_fingerprint = fingerprint
+        if held_promotions:
+            with database.transaction() as run:
+                for binding in held_promotions:
+                    operations[binding["project"]].record_held_promotion(run, binding)
         poller = None
         if ssm_routes:
             poller = threading.Thread(target=wake_ssm_due, args=(operations, ssm_routes, stop), daemon=True)

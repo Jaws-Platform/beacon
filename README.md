@@ -88,6 +88,23 @@ Run `python3 tests/acceptance/private_ssm.py --disposable-dsn <dsn>` against a
 disposable local PostgreSQL database to verify the scoped admission and retry
 contract.
 
+### Held promotion registration
+
+Set `BEACON_HELD_PROMOTIONS` in the protected runtime configuration to register a
+next-stage target for a completed private SSM qualification. The JSON array
+entries identify the project, operation, deployment, immutable image digest,
+Production policy revision and policy digest. Each `development` binding
+supplies the original attempt, policy revision, source repository, build evidence
+digest and passing gate evidence digest. Each `target` binding supplies
+`account_id`, `region`, `instance_id` and the exact ECR `repository` in the
+distinct destination account.
+
+Beacon verifies the binding against its durable admission and passing gate event
+before recording `promotion_stage_held` in the same operation's event history.
+Replaying identical configuration reuses the held stage. A conflicting binding
+fails startup. This registration carries no execution authority. The operation
+stays completed for Development and no wake or approval is scheduled.
+
 ### One-operation canary
 
 The optional `BEACON_CANARY_CONFIG` enables a dedicated qualification route while
