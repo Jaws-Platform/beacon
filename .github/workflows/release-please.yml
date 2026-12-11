@@ -6,6 +6,12 @@ name: release-please
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing source release tag whose images are missing
+        required: true
+        type: string
 
 concurrency:
   group: release-please
@@ -16,6 +22,7 @@ permissions: {}
 jobs:
   release-please:
     name: release-please
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # The release App's keys are secrets of the `release` environment, which
     # deploys from main only, so no branch or pull request workflow reads them.
@@ -43,22 +50,56 @@ jobs:
   paired-images:
     name: publish tagged ARM64 Tooling images
     needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (needs.release-please.outputs.release_created == 'true' ||
+           github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+      RELEASE_TAG: ${{ inputs.release_tag || needs.release-please.outputs.tag_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify and check out the published source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          release=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,isDraft,isPrerelease,assets)
+          jq -e --arg tag "$RELEASE_TAG" '
+            .tagName == $tag and (.isDraft or .isPrerelease | not)
+          ' <<< "$release"
+          duplicates=$(jq -r '
+            .assets[] | .name |
+              select(. == "jaws-beacon-linux-arm64.oci.tar" or
+                     . == "jaws-postgres-linux-arm64.oci.tar" or
+                     . == "oci-manifests.txt" or . == "SHA256SUMS")
+          ' <<< "$release")
+          if [[ -n "$duplicates" ]]; then
+            echo "::error::The release already contains Tooling image assets. Inspect those assets before retrying."
+            exit 1
+          fi
+          git merge-base --is-ancestor "refs/tags/$RELEASE_TAG" HEAD
+          git switch --detach "refs/tags/$RELEASE_TAG"
       - name: Build single-platform OCI archives and image digest receipts
         run: |
           set -euo pipefail
-          docker buildx create --driver docker-container --use
+          # Use the same upstream BuildKit bytes through Google's Docker Hub mirror.
+          # The base manifests are already pinned in both release Dockerfiles.
+          cat > "$RUNNER_TEMP/beacon-buildkit.toml" <<'EOF'
+          [registry."docker.io"]
+            mirrors = ["public.ecr.aws/docker"]
+          EOF
+          docker buildx create --name beacon-release --driver docker-container \
+            --driver-opt image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c \
+            --buildkitd-config "$RUNNER_TEMP/beacon-buildkit.toml" --use
           mkdir -p dist
           for image in beacon postgres; do
             dockerfile=Dockerfile
