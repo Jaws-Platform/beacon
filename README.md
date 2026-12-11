@@ -8,7 +8,9 @@
 
 Beacon is the JAWS controller that wakes a project's release worker when a recorded check becomes due. It runs as a long-lived Fargate task in the platform owner's Tooling account. On startup it polls immediately, so a replacement task can find the original release after an outage.
 
-## Core integration
+[Beacon High-Level Architecture Design](docs/architecture/JAWS-Beacon-High-Level-Architecture-Design.md) describes the bundled PostgreSQL profile, API and network boundaries, and release flow.
+
+## Legacy DynamoDB Core integration
 
 Core v0.7.0 supplies `RELEASE_TABLE` (the DynamoDB table name) and `PROJECT_WORKERS` (a JSON object mapping each enrolled project to its exact Lambda function ARN). The image targets Linux x86_64 and uses the AWS SDK's region and task credentials. The integration baseline is Core v0.7.0 with Contract v0.7.0. [Released installer](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/internal/provider/releasetooling/module/main.tf) · [Operator guide](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/examples/release-tooling/README.md) · [Contract](https://github.com/Jaws-Platform/contract/tree/b2583f6a847ec893ec0653bd69b5c94090e9cfca)
 
