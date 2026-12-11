@@ -50,7 +50,8 @@ def load_routes(serialized, grants, held, region):
     indexed = {(binding["project"], binding["operation_id"]): binding for binding in held}
     routes = {}
     fields = {"project", "operation_id", "approval_id", "digest", "held_policy_digest", "execution_binding_digest",
-              "strength_evidence_digest", "approved_at", "execute_before", "recover_before"}
+              "approved_at", "execute_before", "recover_before"}
+    evidence_fields = {"policy_evidence_digest", "strength_evidence_digest"}
     for project, value in config.items():
         if not isinstance(value, dict) or set(value) != {"worker_arn", "payload", "signature"}:
             raise ValueError("Promotion execution requires a numbered Worker and signed approval")
@@ -62,13 +63,17 @@ def load_routes(serialized, grants, held, region):
         payload = base64.b64decode(value["payload"], validate=True)
         signature = base64.b64decode(value["signature"], validate=True)
         approval = json.loads(payload)
-        if not isinstance(approval, dict) or set(approval) != fields or len(payload) > 1800 or len(signature) != 64:
+        if not isinstance(approval, dict) or len(payload) > 1800 or len(signature) != 64:
             raise ValueError("Invalid signed promotion approval fields")
+        evidence = set(approval) & evidence_fields
+        if len(evidence) != 1 or set(approval) != fields | evidence:
+            raise ValueError("Invalid signed promotion approval fields")
+        evidence_field = evidence.pop()
         if (approval["project"] != project or not uuid(approval["operation_id"]) or not uuid(approval["approval_id"])
                 or not all(matches(DIGEST, approval[key]) for key in (
-                    "digest", "held_policy_digest", "execution_binding_digest", "strength_evidence_digest",
+                    "digest", "held_policy_digest", "execution_binding_digest", evidence_field,
                 ))):
-            raise ValueError("Approval requires an exact operation, digest, policy, and strength evidence")
+            raise ValueError("Approval requires an exact operation, digest, policy, and its evidence")
         binding = indexed.get((project, approval["operation_id"]))
         if not binding or (approval["digest"], approval["held_policy_digest"]) != (binding["digest"], binding["policy_digest"]):
             raise ValueError("Approval differs from the enrolled successor")

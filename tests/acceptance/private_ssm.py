@@ -156,7 +156,7 @@ def run_test(dsn):
     utc = lambda value: value.isoformat().replace("+00:00", "Z")
     approval = {"project": "weather", "operation_id": operation, "approval_id": "11111111-2222-4333-8444-555555555555",
                 "digest": DIGEST, "held_policy_digest": binding["policy_digest"],
-                "execution_binding_digest": "sha256:" + "1" * 64, "strength_evidence_digest": "sha256:" + "2" * 64,
+                "execution_binding_digest": "sha256:" + "1" * 64, "policy_evidence_digest": "sha256:" + "2" * 64,
                 "approved_at": utc(now - timedelta(seconds=1)), "execute_before": utc(now + timedelta(minutes=10)),
                 "recover_before": utc(now + timedelta(minutes=20))}
     envelope = {"worker_arn": SCOPE["worker_arn"],
