@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/Jaws-Platform/beacon/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **controller:** dispatch enrolled private ssm qualifications ([a71f37a](https://github.com/Jaws-Platform/beacon/commit/a71f37a29eddde26a6daca2f869fba8863b3a857))
+
 ## [0.4.0](https://github.com/Jaws-Platform/beacon/compare/v0.3.0...v0.4.0) (2026-12-10)
 
 
