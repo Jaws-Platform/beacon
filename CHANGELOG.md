@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/Jaws-Platform/beacon/compare/v0.6.0...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* **controller:** run approved held promotion stages ([#23](https://github.com/Jaws-Platform/beacon/issues/23)) ([c79ab02](https://github.com/Jaws-Platform/beacon/commit/c79ab02a5ba104ae4f5d42661e0ddabbecf8168a))
+
+
+### Bug Fixes
+
+* **workflows:** recover tagged tooling image publication ([#21](https://github.com/Jaws-Platform/beacon/issues/21)) ([ca3b2ec](https://github.com/Jaws-Platform/beacon/commit/ca3b2ecc969cded1aefc54a3ed53da0d4255407c))
+
 ## [0.6.0](https://github.com/Jaws-Platform/beacon/compare/v0.5.0...v0.6.0) (2026-12-11)
 
 
