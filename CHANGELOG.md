@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/Jaws-Platform/beacon/compare/v0.8.0...v0.8.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **controller:** guard the postgres storage major version ([#27](https://github.com/Jaws-Platform/beacon/issues/27)) ([2202f30](https://github.com/Jaws-Platform/beacon/commit/2202f300c69408d848e87edb45a97f2e233425c6))
+
 ## [0.8.0](https://github.com/Jaws-Platform/beacon/compare/v0.7.0...v0.8.0) (2026-12-11)
 
 
