@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from private_api import PrivateHandler, PrivateServer, load_ci_publishers, load_grants
+from private_ssm import load_routes
 
 
 OPERATOR = "AROAABCDEFGHIJKLMN12"
@@ -64,7 +65,8 @@ class TestPrivateAPI(unittest.TestCase):
             connection.request(method, f"/v1/projects/{project}/operations{suffix}", body,
                                {"X-JAWS-Principal": actor + ":job-session"})
             reply = connection.getresponse()
-            return reply.status, json.loads(reply.read())
+            raw = reply.read()
+            return reply.status, json.loads(raw) if raw else None
         finally:
             connection.close()
 
@@ -108,6 +110,42 @@ class TestPrivateAPI(unittest.TestCase):
         self.assertEqual(self.request("POST", "orchard", "/" + OPERATION + "/claim", actor=PUBLISHER, body="{}")[0], 403)
         self.assertEqual(self.request("POST", "meadow", actor=PUBLISHER, body=json.dumps(body))[0], 403)
         self.assertEqual(self.operations.submit.call_count, 1)
+
+    def test_ssm_dispatch_uses_only_the_enrolled_worker_and_requires_evidence(self):
+        repo = "222222222222.dkr.ecr.us-east-1.amazonaws.com/weather"
+        self.server.grants["orchard"][PUBLISHER] = ["publisher"]
+        self.server.ci_publishers = load_ci_publishers(json.dumps({"orchard": {"service": {
+            "publisher_role_id": PUBLISHER, "source_repository": repo, "policy_revision": "reviewed-2",
+        }}}), self.server.grants)
+        raw_route = {"deployment": "service", "worker_arn": "arn:aws:lambda:us-east-1:111111111111:function:fixture:4",
+                     "binding_digest": "sha256:" + "b" * 64}
+        self.server.ssm_routes = load_routes(json.dumps({"orchard": raw_route}),
+                                            self.server.grants, self.server.ci_publishers, "us-east-1")
+        route = self.server.ssm_routes["orchard"]
+        publication = {"deployment": "service", "source_repository": repo, "policy_revision": "reviewed-2"}
+        body = {"request_id": "run-1", "digest": "sha256:" + "a" * 64, "publication": publication}
+        self.assertEqual(self.request("POST", "orchard", actor=PUBLISHER, body=json.dumps(body)),
+                         (400, {"error": "image_evidence_required"}))
+        publication["evidence_digest"] = "sha256:" + "e" * 64
+        self.assertEqual(self.request("POST", "orchard", actor=PUBLISHER, body=json.dumps(body))[0], 201)
+        self.operations.submit.assert_called_once_with("run-1", body["digest"], publication=publication,
+                                                       actor=PUBLISHER + ":job-session", ssm_scope=route.scope())
+        suffix = "/" + OPERATION
+        self.operations.claim.return_value = None
+        self.assertEqual(self.request("POST", "orchard", suffix + "/claim", body="{}"), (204, None))
+        self.operations.claim.assert_called_once_with(OPERATION, ssm_scope=route.scope())
+        self.assertEqual(self.request("POST", "orchard", suffix + "/claim", body="{}", actor=PUBLISHER)[0], 403)
+        self.assertEqual(self.request("POST", "orchard", suffix + "/report", body="{}"),
+                         (400, {"error": "invalid_ssm_report"}))
+        report = {"attempt_id": OPERATION, "claim_version": 1, "observed_digest": body["digest"],
+                  "revision": "rev-2", "gate_command_id": OPERATION, "gate_outcome": "passed",
+                  "gate_evidence_digest": "sha256:" + "c" * 64}
+        self.assertEqual(self.request("POST", "orchard", suffix + "/report", body=json.dumps(report)), (204, None))
+        self.operations.report_ssm.assert_called_once_with(OPERATION, report, route.scope())
+        for invalid in (raw_route | {"worker_arn": raw_route["worker_arn"].rsplit(":", 1)[0]},
+                        raw_route | {"deployment": "other"}):
+            with self.assertRaises(ValueError):
+                load_routes(json.dumps({"orchard": invalid}), self.server.grants, self.server.ci_publishers, "us-east-1")
 
     def test_worker_principal_cannot_receive_another_project_or_permission(self):
         for bindings in ({"orchard": {WORKER: ["worker", "issuer"]}},
