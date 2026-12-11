@@ -137,6 +137,41 @@ class Operations:
                 """, self.project, operation_id)
             return [{**row, "sequence": int(row["sequence"]), "detail": json.loads(row["detail"])} for row in rows]
 
+    def record_held_promotion(self, run, binding):
+        operation_id = binding["operation_id"]
+        row = self._row(run, operation_id, for_update=True)
+        development = binding["development"]
+        if (binding["project"] != self.project or row["status"] != "completed"
+                or row["next_check_at"] is not None or row["cancel_requested_at"]
+                or row["digest"] != binding["digest"] or row["attempt_id"] != development["attempt_id"]):
+            raise OperationError(409, "held_promotion_development_not_accepted")
+        admission = self._admission(run, operation_id)
+        if (not admission.get("ssm_scope") or admission.get("publication") != {
+            "deployment": binding["deployment"], "policy_revision": development["policy_revision"],
+            "source_repository": development["source_repository"],
+            "evidence_digest": development["build_evidence_digest"],
+        }):
+            raise OperationError(409, "held_promotion_development_not_accepted")
+        receipts = run("""
+            SELECT detail FROM beacon_local.events
+            WHERE project = $1 AND operation_id = $2 AND type = 'ssm_gate_passed'
+            """, self.project, operation_id)
+        observed = json.loads(receipts[0]["detail"]) if len(receipts) == 1 else {}
+        if (observed.get("attempt_id"), observed.get("observed_digest"), observed.get("gate_outcome"),
+                observed.get("gate_evidence_digest")) != (
+                development["attempt_id"], binding["digest"], "passed", development["gate_evidence_digest"]):
+            raise OperationError(409, "held_promotion_development_not_accepted")
+
+        detail = {"binding": binding, "state": "awaiting_approval"}
+        previous = run("""
+            SELECT detail FROM beacon_local.events
+            WHERE project = $1 AND operation_id = $2 AND type = 'promotion_stage_held'
+            """, self.project, operation_id)
+        if not previous:
+            self._event(run, operation_id, "promotion_stage_held", **detail)
+        elif len(previous) != 1 or json.loads(previous[0]["detail"]) != detail:
+            raise OperationError(409, "held_promotion_binding_conflict")
+
     def due(self, *, ssm_scope=None):
         scope_test = "event.detail ? 'ssm_scope'"
         exists = "NOT EXISTS"

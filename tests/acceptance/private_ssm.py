@@ -2,6 +2,7 @@
 
 import argparse
 import concurrent.futures
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from local_operations import OperationError, Operations
 from local_postgres import Postgres
+from private_api import load_held_promotions
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +93,42 @@ def run_test(dsn):
     assert ops.events(operation)[-2]["detail"] == receipt
     expect_error(lambda: ops.report_ssm(operation, receipt, SCOPE), "stale_claim")
 
+    binding = {
+        "project": "weather", "operation_id": operation, "digest": DIGEST, "deployment": "release",
+        "policy_revision": "prod-reviewed-1", "policy_digest": "sha256:" + "e" * 64,
+        "development": {"attempt_id": launch["attempt_id"], "policy_revision": PUBLICATION["policy_revision"],
+                        "source_repository": REPO, "build_evidence_digest": PUBLICATION["evidence_digest"],
+                        "gate_evidence_digest": receipt["gate_evidence_digest"]},
+        "target": {"account_id": "333333333333", "region": "us-east-1", "instance_id": "i-0123456789abcdef0",
+                   "repository": "333333333333.dkr.ecr.us-east-1.amazonaws.com/weather"},
+    }
+    [validated] = load_held_promotions(json.dumps([binding]), {"weather": {}})
+    assert validated == binding
+    foreign = binding | {"target": binding["target"] | {"account_id": "222222222222", "repository": REPO}}
+    try:
+        load_held_promotions(json.dumps([foreign]), {"weather": {}})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Promotion target reused the entry workload account")
+
+    def prepare(candidate):
+        with database.transaction() as run:
+            ops.record_held_promotion(run, candidate)
+
+    expect_error(lambda: prepare(binding | {"operation_id": paused["operation_id"]}),
+                 "held_promotion_development_not_accepted")
+    bad_evidence = binding["development"] | {"gate_evidence_digest": "sha256:" + "f" * 64}
+    expect_error(lambda: prepare(binding | {"development": bad_evidence}), "held_promotion_development_not_accepted")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(prepare, (binding, binding)))
+    [held] = [event for event in ops.events(operation) if event["type"] == "promotion_stage_held"]
+    assert held["detail"] == {"binding": binding, "state": "awaiting_approval"}
+    assert ops.lookup(operation)["status"] == "completed"
+    assert ops.claim(operation, ssm_scope=SCOPE) is None
+    assert not ops.due(ssm_scope=SCOPE)
+    expect_error(lambda: prepare(binding | {"policy_revision": "prod-reviewed-2"}), "held_promotion_binding_conflict")
+
     failed = submit("failed")["operation_id"]
     failure_claim = ops.claim(failed, ssm_scope=SCOPE)
     failure = receipt | {"gate_outcome": "failed", "gate_failure": "command_failed",
@@ -110,7 +148,7 @@ def run_test(dsn):
     assert ops.claim(timed_out, ssm_scope=SCOPE) is None
     assert ops.lookup(timed_out)["hold_reason"] == "ssm_qualification_timed_out"
     assert not ops.due(ssm_scope=SCOPE)
-    print("Verified PostgreSQL single run, lost wake reconciliation, checked gate receipt and timeout.")
+    print("Verified PostgreSQL single run, lost wake reconciliation, checked gate receipt, held promotion and timeout.")
 
 
 if __name__ == "__main__":
