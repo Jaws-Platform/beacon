@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1220" height="1070" viewBox="0 0 1220 1070" role="img" aria-labelledby="title description">
+  <title id="title">JAWS Beacon on AWS</title>
+  <desc id="description">Hosted CI publishes to entry-stage ECR and signs a submission to regional API Gateway. Operators and project Workers reach private API Gateway through a VPC endpoint. Both APIs invoke one VPC-attached proxy that uses mutual TLS and Cloud Map to reach Beacon in a private Fargate task. PostgreSQL listens on loopback and uses retained S3 Files and S3 writer protection and backups. Public-subnet NAT supplies egress. A scoped Worker assumes workload-account roles for approved release actions.</desc>
+  <defs>
+    <marker id="request" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path fill="#1d55a4" d="M0 0L8 4L0 8Z"/>
+    </marker>
+    <marker id="release" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path fill="#6a3da2" d="M0 0L8 4L0 8Z"/>
+    </marker>
+    <marker id="outbound" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path fill="#13715f" d="M0 0L8 4L0 8Z"/>
+    </marker>
+    <marker id="data" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path fill="#4c5d73" d="M0 0L8 4L0 8Z"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #1c2c44; }
+      .title { font-size: 32px; font-weight: 700; }
+      .section { font-size: 19px; font-weight: 700; }
+      .heading { font-size: 16px; font-weight: 700; }
+      .body { font-size: 14px; }
+      .small { font-size: 13px; }
+      .muted { fill: #435672; }
+      .boundary { fill: #f5f8ff; stroke: #869cbc; stroke-width: 1.5; }
+      .vpc { fill: #f8fafc; stroke: #9bacc1; stroke-width: 1.5; }
+      .subnet { fill: #eaf2fe; stroke: #a1b7d4; stroke-width: 1.2; }
+      .egress-subnet { fill: #e7f5ef; stroke: #8db6a8; stroke-width: 1.2; }
+      .workload { fill: #f8f4fc; stroke: #ad95c7; stroke-width: 1.5; }
+      .node { fill: #fff; stroke: #8ca1be; stroke-width: 1.3; }
+      .worker-node { fill: #fff; stroke: #a68bc3; stroke-width: 1.3; }
+      .link { fill: none; stroke-width: 2; stroke-linejoin: round; }
+      .request { stroke: #1d55a4; marker-end: url(#request); }
+      .release { stroke: #6a3da2; marker-end: url(#release); }
+      .reviewed { stroke-dasharray: 6 4; }
+      .outbound { stroke: #13715f; marker-end: url(#outbound); }
+      .data { stroke: #4c5d73; marker-end: url(#data); }
+      .request-label { fill: #1d55a4; }
+      .release-label { fill: #6a3da2; }
+      .outbound-label { fill: #11624f; }
+    </style>
+  </defs>
+
+  <rect width="1220" height="1070" fill="#fff"/>
+  <text class="title" x="32" y="44">JAWS Beacon on AWS</text>
+  <text class="body muted" x="33" y="69">Bundled PostgreSQL with managed egress and optional hosted CI admission</text>
+
+  <g id="boundaries">
+    <rect class="boundary" x="80" y="180" width="1100" height="676" rx="14"/>
+    <text class="section" x="104" y="213">Customer Tooling account</text>
+    <text class="small muted" x="1154" y="212" text-anchor="end">AWS Region</text>
+
+    <rect class="vpc" x="112" y="339" width="1036" height="405" rx="12"/>
+    <text class="heading" x="130" y="362">Tooling VPC</text>
+    <rect class="subnet" x="128" y="375" width="1004" height="285" rx="10"/>
+    <text class="small muted" x="144" y="396">Private subnet · no public IPs</text>
+    <rect class="egress-subnet" x="804" y="677" width="328" height="51" rx="8"/>
+    <text class="small muted" x="820" y="696">Public subnet</text>
+
+    <rect class="workload" x="80" y="876" width="1100" height="149" rx="14"/>
+    <text class="section" x="104" y="905">Workload accounts</text>
+    <text class="small muted" x="1154" y="904" text-anchor="end">Separate permissions and resources for each stage</text>
+    <text class="small muted" x="105" y="925">Beacon records the held stage before later-stage execution.</text>
+  </g>
+
+  <g id="clients">
+    <rect class="node" x="95" y="89" width="260" height="58" rx="8"/>
+    <text class="heading" x="112" y="112">Hosted project CI</text>
+    <text class="small muted" x="112" y="133">OIDC → entry-account publisher role</text>
+    <rect class="node" x="901" y="89" width="254" height="58" rx="8"/>
+    <text class="heading" x="918" y="112">Operator</text>
+    <text class="small muted" x="918" y="133">IAM role and connectivity to Tooling</text>
+  </g>
+
+  <g id="gateways">
+    <rect class="node" x="161" y="235" width="285" height="69" rx="8"/>
+    <text class="heading" x="177" y="259">Regional public REST API</text>
+    <text class="small muted" x="177" y="280">Optional · exact project POST · AWS IAM</text>
+    <rect class="node" x="672" y="235" width="287" height="69" rx="8"/>
+    <text class="heading" x="688" y="259">Private REST API</text>
+    <text class="small muted" x="688" y="280">Explicit IAM routes · endpoint policy</text>
+    <rect class="node" x="868" y="410" width="231" height="56" rx="8"/>
+    <text class="heading" x="885" y="433">Interface VPC endpoint</text>
+    <text class="small muted" x="885" y="453">execute-api · HTTPS 443</text>
+  </g>
+
+  <g id="runtime">
+    <rect class="node" x="212" y="411" width="269" height="60" rx="8"/>
+    <text class="heading" x="228" y="434">Shared Lambda proxy</text>
+    <text class="small muted" x="228" y="455">VPC-attached · verifies gateway context</text>
+
+    <rect class="node" x="190" y="510" width="487" height="129" rx="10"/>
+    <text class="heading" x="206" y="535">ECS Fargate service · one paired task</text>
+    <rect class="node" x="214" y="553" width="198" height="65" rx="7"/>
+    <text class="heading" x="226" y="579">Beacon API + controller</text>
+    <text class="small muted" x="226" y="599">Project grants and state</text>
+    <rect class="node" x="482" y="553" width="173" height="65" rx="7"/>
+    <text class="heading" x="493" y="579">PostgreSQL</text>
+    <text class="small muted" x="493" y="599">Guarded bundled writer</text>
+
+    <rect class="worker-node" x="838" y="545" width="261" height="61" rx="8"/>
+    <text class="heading" x="854" y="568">Project Worker Lambda</text>
+    <text class="small muted" x="854" y="589">VPC-attached · project-scoped role</text>
+  </g>
+
+  <g id="regional-dependencies">
+    <rect class="node" x="190" y="777" width="488" height="59" rx="8"/>
+    <text class="heading" x="207" y="801">Retained S3 Files + S3</text>
+    <text class="small muted" x="207" y="821">Access point · linked bucket · writer fence · base backups and WAL</text>
+
+    <text class="heading outbound-label" x="820" y="716">NAT gateway + Elastic IP</text>
+    <rect class="node" x="822" y="777" width="310" height="59" rx="8"/>
+    <text class="heading" x="839" y="801">Tooling service dependencies</text>
+    <text class="small muted" x="839" y="821">ECR · S3 · Secrets Manager · CloudWatch Logs</text>
+  </g>
+
+  <g id="workload-resources">
+    <rect class="worker-node" x="120" y="938" width="235" height="64" rx="8"/>
+    <text class="heading" x="136" y="963">Entry-stage ECR</text>
+    <text class="small muted" x="136" y="984">CI push and digest readback</text>
+    <rect class="worker-node" x="499" y="938" width="227" height="64" rx="8"/>
+    <text class="heading" x="515" y="963">Later-stage ECR</text>
+    <text class="small muted" x="515" y="984">Original digest verified</text>
+    <rect class="worker-node" x="840" y="938" width="288" height="64" rx="8"/>
+    <text class="heading" x="856" y="963">Stage role + workload target</text>
+    <text class="small muted" x="856" y="984">Target pulls from its stage-local ECR</text>
+  </g>
+
+  <g id="api-paths">
+    <path class="link request" d="M347 147V235"/>
+    <text class="small request-label" x="357" y="165">SigV4 submission</text>
+    <path class="link request" d="M344 304V411"/>
+    <text class="small request-label" x="354" y="332">API Gateway invokes proxy</text>
+    <path class="link request" d="M1032 147V410"/>
+    <text class="small request-label" x="1042" y="324">Signed HTTPS</text>
+    <path class="link request" d="M868 437H835V304"/>
+    <path class="link request" d="M726 304V392H432V411"/>
+    <text class="small request-label" x="527" y="385">API Gateway invokes proxy</text>
+    <path class="link request" d="M958 545V466"/>
+    <text class="small request-label" x="969" y="509">Signed Worker API</text>
+    <path class="link request" d="M252 471V494H170V581H214"/>
+    <text class="small request-label" x="263" y="494">mTLS 8443 · private Cloud Map DNS</text>
+  </g>
+
+  <g id="data-and-egress">
+    <path class="link data" d="M412 587H482"/>
+    <text class="small muted" x="447" y="608" text-anchor="middle">loopback</text>
+    <path class="link data" d="M568 618V777"/>
+    <text class="small muted" x="580" y="716">Guarded mount and durable state</text>
+    <path class="link outbound" d="M677 628H756V706H804"/>
+    <text class="small outbound-label" x="768" y="650">Private default route</text>
+    <path class="link outbound" d="M995 728V777"/>
+    <text class="small outbound-label" x="1006" y="760">via internet gateway</text>
+  </g>
+
+  <g id="release-flow">
+    <path class="link release" d="M95 119H45V969H120"/>
+    <text class="small release-label" transform="translate(34 444) rotate(-90)" text-anchor="middle">Push finished image</text>
+    <path class="link release reviewed" d="M396 553V543H819V575H838"/>
+    <text class="small release-label" x="690" y="533">Wake pinned Worker</text>
+    <path class="link release reviewed" d="M1099 574H1163V970H1128"/>
+    <text class="small release-label" x="1153" y="926" text-anchor="end">Assume scoped target role</text>
+    <path class="link release reviewed" d="M355 969H499"/>
+    <text class="small release-label" x="427" y="957" text-anchor="middle">Copy approved digest</text>
+    <path class="link release reviewed" d="M726 969H840"/>
+    <text class="small release-label" x="783" y="957" text-anchor="middle">Deploy by digest</text>
+  </g>
+
+  <g id="legend">
+    <path class="link request" d="M92 1047H116"/>
+    <text class="small muted" x="125" y="1052">API request</text>
+    <path class="link release" d="M254 1047H278"/>
+    <text class="small muted" x="287" y="1052">Release flow</text>
+    <path class="link release reviewed" d="M419 1047H443"/>
+    <text class="small muted" x="452" y="1052">Requires activation or stage approval</text>
+    <path class="link data" d="M692 1047H716"/>
+    <text class="small muted" x="725" y="1052">Database access and persistence</text>
+    <path class="link outbound" d="M995 1047H1019"/>
+    <text class="small muted" x="1028" y="1052">Outbound HTTPS</text>
+  </g>
+</svg>
