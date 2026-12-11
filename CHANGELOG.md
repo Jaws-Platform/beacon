@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/Jaws-Platform/beacon/compare/v0.7.0...v0.8.0) (2026-12-11)
+
+
+### Features
+
+* **controller:** bind promotion to configured policy evidence ([#25](https://github.com/Jaws-Platform/beacon/issues/25)) ([806fd57](https://github.com/Jaws-Platform/beacon/commit/806fd57b684901905e67db6aebca96b7f2310bff))
+
 ## [0.7.0](https://github.com/Jaws-Platform/beacon/compare/v0.6.0...v0.7.0) (2026-12-11)
 
 
