@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.2](https://github.com/Jaws-Platform/beacon/compare/v0.10.1...v0.10.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **controller:** add ca roots to the postgresql image for the storage helper ([#41](https://github.com/Jaws-Platform/beacon/issues/41)) ([dbbf77b](https://github.com/Jaws-Platform/beacon/commit/dbbf77ba16c534d8e32cbd4d8cd8150d9f386a77))
+
 ## [0.10.1](https://github.com/Jaws-Platform/beacon/compare/v0.10.0...v0.10.1) (2026-12-12)
 
 
