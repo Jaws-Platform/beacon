@@ -12,6 +12,8 @@ FROM postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d
 
 WORKDIR /app
 COPY --from=build /out/beacon /usr/local/bin/beacon
+# The base has no CA roots. The storage command verifies S3 with these.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY rehearsal/storage_guard.sh /app/storage_guard.sh
 RUN /bin/bash -c 'source /app/storage_guard.sh && storage_postgres_binary'
 COPY postgres/ /app/postgres/
