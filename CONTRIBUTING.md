@@ -4,16 +4,19 @@ Beacon schedules checks for enrolled releases. Core installs the Tooling resourc
 
 ## Local checks
 
-Install Node.js 24, pre-commit, Make, Python 3.9 or later, and Docker with support for Linux/amd64 containers. From a checkout, run
+Install Node.js 24, pre-commit, Make, Go 1.26.10 or later, and Docker with support for Linux/amd64 containers. From a checkout, run
 
 ```sh
 npm ci
 pre-commit install --hook-type commit-msg
 npm test
+make check-go check-openapi
 make test
 ```
 
-The optional commit-message hook uses the same commitlint rules as CI. The Node suite tests those rules, the scopes table, sample commit messages and the full commit pins on GitHub Actions. The Docker suite builds the controller, runs its unit tests and exercises a restart with DynamoDB Local and a fake Lambda endpoint.
+The optional commit-message hook uses the same commitlint rules as CI. The Node suite tests those rules, the scopes table, sample commit messages and the full commit pins on GitHub Actions. `make check-go` checks formatting, `go.mod` and vet. `make test` runs the Go tests against a disposable PostgreSQL, then builds the controller image and exercises a restart with DynamoDB Local and a fake Lambda endpoint. [Controller design](docs/architecture/controller-design.md) says where each kind of change belongs.
+
+Keep deployment decisions in `internal/operation` and `internal/promotion` free of HTTP, SQL and AWS, and pass time and identifiers in as arguments. Use fictional projects and loopback endpoints in tests. After changing a route, run `make openapi` and commit the regenerated documents. `make parity` compares behavior with the last Python controller.
 
 ## Commits
 
@@ -46,7 +49,9 @@ Use a feature branch and a pull request for changes to `main`. Use a valid commi
 | `commitlint` | Every commit in the pull request range. Dependabot updates use a squash merge under their checked title. |
 | `pr-title` | The current title passes the commit rules, including after a title edit. |
 | `commitlint-rules` | Local commitlint rules, scope documentation, commit fixtures and action pins pass. |
-| `beacon-tests` | The controller builds and passes its unit and restart acceptance tests. |
+| `beacon-tests` | Formatting, modules, vet and the committed OpenAPI documents are current. The controller passes its race tests on PostgreSQL, and its image passes the restart acceptance test. |
+
+`baseline-parity` runs the black-box suite on the Go controller, on the Python controller of v0.9.1 and across a handoff between them. `paired-images` builds both ARM64 images and checks that each rejects an unbound start.
 
 The `main` ruleset requires the checks and a pull request, permits squash and rebase merges, keeps history linear, and blocks force pushes and branch deletion. Maintainers can apply the repository settings with `scripts/apply-repo-settings.sh Jaws-Platform/beacon`.
 
