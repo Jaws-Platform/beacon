@@ -1,0 +1,111 @@
+name: public-images
+
+# Pushes a release's ARM64 image archives, exactly as attached to the GitHub
+# release, to JAWS's ECR Public repositories in the production account
+# (Jaws-Platform/jaws, release-infra/components.tf). The push keeps each
+# manifest's digest, so the digest in the release's oci-manifests.txt is the
+# digest consumers pull. A published tag is never replaced.
+#
+# Runs after every release (called by release-please), or on demand for an
+# existing release. Skips with a notice until the owner sets the repository
+# variables PUBLISH_ROLE_ARN and PUBLIC_REGISTRY (public.ecr.aws/<alias>).
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag whose images to publish
+        required: true
+        type: string
+
+concurrency:
+  group: public-images-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  not-configured:
+    name: public images not configured
+    if: ${{ vars.PUBLISH_ROLE_ARN == '' || vars.PUBLIC_REGISTRY == '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Explain the skip
+        run: |
+          echo "::notice::not publishing to ECR Public: set the repository variables PUBLISH_ROLE_ARN and PUBLIC_REGISTRY (Jaws-Platform/jaws, release-infra/README.md)"
+
+  public-images:
+    name: publish release images to ECR Public
+    if: ${{ vars.PUBLISH_ROLE_ARN != '' && vars.PUBLIC_REGISTRY != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write # assume the publishing role
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      REGISTRY: ${{ vars.PUBLIC_REGISTRY }}
+      MANIFEST_TYPES: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag and download its verified image archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a release tag: '$RELEASE_TAG'"; exit 1; }
+          [[ "$REGISTRY" =~ ^public\.ecr\.aws/[a-z0-9][a-z0-9._-]*$ ]] || { echo "::error::PUBLIC_REGISTRY is not public.ecr.aws/<alias>: '$REGISTRY'"; exit 1; }
+          git merge-base --is-ancestor "refs/tags/$RELEASE_TAG" origin/main || { echo "::error::$RELEASE_TAG is not on main's history"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/dist"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/dist" \
+            --pattern '*.oci.tar' --pattern oci-manifests.txt --pattern SHA256SUMS
+          (cd "$RUNNER_TEMP/dist" && sha256sum --check --strict SHA256SUMS)
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.PUBLISH_ROLE_ARN }}
+          aws-region: us-east-1 # ECR Public's API is in us-east-1 only
+          role-session-name: gha-public-images-${{ inputs.release_tag }}
+      - name: Push each image by digest
+        run: |
+          set -euo pipefail
+          aws ecr-public get-login-password --region us-east-1 |
+            skopeo login --username AWS --password-stdin public.ecr.aws
+          {
+            printf '## Public images (%s)\n\n' "$RELEASE_TAG"
+            printf '| Image | Digest |\n|---|---|\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          while read -r digest archive; do
+            image="${archive%-linux-arm64.oci.tar}"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$image" =~ ^jaws-[a-z0-9-]+$ && "$image" != "$archive" ]] ||
+              { echo "::error::unexpected line in oci-manifests.txt: '$digest  $archive'"; exit 1; }
+            ref="$REGISTRY/$image:$RELEASE_TAG"
+            repository="${REGISTRY#public.ecr.aws/}/$image"
+            token=$(curl -fsS "https://public.ecr.aws/token/?service=public.ecr.aws&scope=repository:$repository:pull" | jq -er .token)
+            headers=$(curl -sS -o /dev/null -D - -I -H "Authorization: Bearer $token" -H "Accept: $MANIFEST_TYPES" \
+              "https://public.ecr.aws/v2/$repository/manifests/$RELEASE_TAG")
+            code=$(awk 'NR==1 {print $2}' <<< "$headers")
+            case "$code" in
+              404)
+                skopeo copy --preserve-digests --all "oci-archive:$RUNNER_TEMP/dist/$archive" "docker://$ref" ;;
+              200)
+                published=$(tr -d '\r' <<< "$headers" | awk -F': ' 'tolower($1) == "docker-content-digest" {print $2}')
+                [[ "$published" == "$digest" ]] ||
+                  { echo "::error::$ref is already published as $published, not $digest: a published tag is never replaced"; exit 1; }
+                echo "::notice::$ref is already published at $digest" ;;
+              *)
+                echo "::error::could not tell whether $ref is published (HTTP $code)"; exit 1 ;;
+            esac
+            pushed=$(skopeo inspect --raw "docker://$ref" | sha256sum | awk '{print "sha256:" $1}')
+            [[ "$pushed" == "$digest" ]] || { echo "::error::$ref resolves to $pushed, not $digest"; exit 1; }
+            # shellcheck disable=SC2016 # the backticks are Markdown
+            printf '| `%s` | `%s` |\n' "$ref" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/dist/oci-manifests.txt"

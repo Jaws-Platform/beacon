@@ -117,4 +117,19 @@ if [[ "$has_main" == "0" ]]; then
   echo "    added the main branch policy"
 fi
 
+echo "==> Environment publish: deployable from main only, no reviewer"
+# The ECR Public publishing role (Jaws-Platform/jaws, release-infra/) trusts
+# this environment alone. Its variables are PUBLISH_ROLE_ARN and
+# PUBLIC_REGISTRY, set by the owner after applying release-infra/.
+gh api -X PUT "repos/$REPO/environments/publish" --input - >/dev/null <<'JSON'
+{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
+JSON
+has_main="$(gh api "repos/$REPO/environments/publish/deployment-branch-policies" \
+  --jq '[.branch_policies[] | select(.name == "main")] | length')"
+if [[ "$has_main" == "0" ]]; then
+  gh api -X POST "repos/$REPO/environments/publish/deployment-branch-policies" \
+    -f name=main -f type=branch >/dev/null
+  echo "    added the main branch policy"
+fi
+
 echo "==> Done. Verify at https://github.com/$REPO/settings/rules"
