@@ -56,7 +56,7 @@ The image is the static executable on a distroless base with CA roots, running a
 | Black-box processes over HTTP, restart and handoff proofs | `tests/acceptance` | Disposable PostgreSQL |
 | The image as ECS runs it, with DynamoDB Local and a fake Lambda | `tests/image` (build tag `image`) | Docker |
 
-`make parity` runs the black-box suite against this controller, against the last Python controller (v0.9.1, `5af0e05f7302d0de35e28132c6d2800a89e75de9`), and across a handoff from Python to Go on one database.
+`make parity` runs the black-box suite against this controller, against the last Python controller (v0.9.1, `5af0e05f7302d0de35e28132c6d2800a89e75de9`), and across a handoff between the two on one database, in both directions.
 
 ## Known limits
 

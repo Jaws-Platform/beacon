@@ -9,7 +9,7 @@ Only one controller may run against a project's data at a time. Never start the 
 | Area | Go controller |
 | --- | --- |
 | Schema | Unchanged: `beacon_local` at managed schema build 2. Startup verifies the build and the restricted runtime role exactly as before. No statement alters tables. |
-| Journal | Operations, approvals and events written by v0.9.1 are read as they are. The handoff tests start Python, stop it mid-claim or mid-promotion, and continue on Go against the same database. |
+| Journal | Operations, approvals and events written by v0.9.1 are read as they are. The handoff tests start Python, stop it mid-claim or mid-promotion, and continue on Go against the same database, and the reverse for rollback. |
 | Protocol | Same routes, status codes, error codes and JSON fields. Two visible differences: responses are compact JSON, and a method other than GET or POST gets a JSON `501 {"error":"method_not_supported"}` in place of an HTML page. |
 | Environment | Same names, defaults and parsing for all three modes. |
 | Health check | The Tooling probe (`python -c "import socket; ..."`) is answered by the executable under that name. |

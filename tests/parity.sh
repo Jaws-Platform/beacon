@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the black-box suite against the Go controller and against the Python
-# controller of the last Python release, including the Python-to-Go handoff on
+# controller of the last Python release, including the handoffs in both directions on
 # one database. The baseline is exported from git into .baseline/ and never
 # built into an image.
 set -euo pipefail
