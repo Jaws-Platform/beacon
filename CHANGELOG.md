@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/Jaws-Platform/beacon/compare/v0.10.0...v0.10.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** bump golang from 1.26.10 to 1.27.4 ([#37](https://github.com/Jaws-Platform/beacon/issues/37)) ([c8cf772](https://github.com/Jaws-Platform/beacon/commit/c8cf7725fa015d706f25c6ebeb5cc525f588aa66))
+* **deps:** bump postgres from `424e79b` to `868b5ee` ([#30](https://github.com/Jaws-Platform/beacon/issues/30)) ([36e58bc](https://github.com/Jaws-Platform/beacon/commit/36e58bcd53e6e45f4358e2a3dc25585574d9dede))
+
 ## [0.10.0](https://github.com/Jaws-Platform/beacon/compare/v0.9.1...v0.10.0) (2026-12-12)
 
 
