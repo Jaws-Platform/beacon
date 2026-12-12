@@ -15,6 +15,13 @@ updates:
     commit-message:
       prefix: chore(deps)
       prefix-development: chore(deps)
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(deps)
+  # The PostgreSQL image's storage helper.
   - package-ecosystem: pip
     directory: /
     schedule:
@@ -28,5 +35,12 @@ updates:
     ignore:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: chore(deps)
+  # The acceptance fixture image.
+  - package-ecosystem: docker
+    directory: /tests/image
+    schedule:
+      interval: weekly
     commit-message:
       prefix: chore(deps)

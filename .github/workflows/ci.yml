@@ -64,15 +64,48 @@ jobs:
   beacon-tests:
     name: beacon-tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      # Build and test with exactly the toolchain go.mod names.
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the controller image and run unit and restart acceptance tests
-        run: make test
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check formatting, modules, vet and the committed OpenAPI documents
+        run: make check-go check-openapi
+      - name: Run the race tests on PostgreSQL, then build the controller image and run the restart acceptance test
+        run: make test GO_TEST_FLAGS=-race
+
+  # The last Python controller stays the reference until the Go controller has
+  # replaced it in every installation: the same black-box suite must pass on
+  # both, and on a handoff from Python to Go on one database.
+  baseline-parity:
+    name: baseline-parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The baseline is exported from the v0.9.1 commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install the PostgreSQL client library the Python baseline loads
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libpq5 python3-venv
+      - name: Run the black-box suite on Go, on Python v0.9.1 and on the handoff between them
+        run: make parity
 
   paired-images:
     name: paired-images
