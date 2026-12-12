@@ -1,11 +1,14 @@
-// Command fixture is the test double of the DynamoDB restart acceptance test:
-// it seeds DynamoDB Local, serves Lambda's Invoke API as a Worker that
-// deploys each attempt at most once, and answers the orchestrator's commands.
-// It runs in its own image, beside the controller image under test.
+// Command fixture is the test double of the image acceptance tests. For the
+// DynamoDB restart test it seeds DynamoDB Local, serves Lambda's Invoke API
+// as a Worker that deploys each attempt at most once, and answers the
+// orchestrator's commands. For the PostgreSQL image it serves a versioned
+// bucket. It runs in its own image, beside the image under test.
 package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -177,9 +181,50 @@ func invoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
+// bucket is S3's conditional PutObject and HeadObject on a versioned bucket.
+// It keeps the first object written under each key and prints its receipt.
+func bucket() http.Handler {
+	var mu sync.Mutex
+	objects := map[string]string{} // path to the checksum its writer declared
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		declared, exists := objects[r.URL.Path]
+		switch {
+		case r.Method == http.MethodHead && exists:
+			w.Header().Set("X-Amz-Version-Id", "v1")
+			w.Header().Set("X-Amz-Meta-Sha256", declared)
+		case r.Method == http.MethodHead:
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method != http.MethodPut || r.Header.Get("If-None-Match") != "*":
+			w.WriteHeader(http.StatusBadRequest)
+		case exists:
+			w.WriteHeader(http.StatusPreconditionFailed)
+		default:
+			body, err := io.ReadAll(io.LimitReader(r.Body, 1<<26))
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			sum := sha256.Sum256(body)
+			objects[r.URL.Path] = r.Header.Get("X-Amz-Meta-Sha256")
+			line, _ := json.Marshal(map[string]any{
+				"path": r.URL.Path, "bytes": len(body), "sha256": hex.EncodeToString(sum[:]), "declared": objects[r.URL.Path],
+				"owner": r.Header.Get("X-Amz-Expected-Bucket-Owner"), "encryption": r.Header.Get("X-Amz-Server-Side-Encryption"),
+			})
+			fmt.Println("object " + string(line))
+			w.Header().Set("X-Amz-Version-Id", "v1")
+		}
+	})
+}
+
 func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "bucket" {
+		fmt.Println("fixture ready")
+		return http.ListenAndServe(":8080", bucket())
+	}
 	if err := json.Unmarshal([]byte(os.Getenv("PROJECT_WORKERS")), &workers); err != nil || len(args) == 0 {
-		return errors.New("usage: fixture serve|arm|wait-overdue|snapshot|redeliver, with PROJECT_WORKERS and RELEASE_TABLE set")
+		return errors.New("usage: fixture bucket, or serve|arm|wait-overdue|snapshot|redeliver with PROJECT_WORKERS and RELEASE_TABLE set")
 	}
 	for project, arn := range workers {
 		delete(workers, project)

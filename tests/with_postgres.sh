@@ -10,7 +10,7 @@ if [[ -n "${BEACON_TEST_POSTGRES_URL:-}" ]]; then
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-image=$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "$root/Dockerfile.postgres" | head -n 1)
+image=$(sed -n 's/^FROM \(postgres:[^ ]*\).*/\1/p' "$root/Dockerfile.postgres" | head -n 1)
 container=$(docker run --detach --rm --publish 127.0.0.1::5432 \
     --env POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql/data "$image")
 trap 'docker rm --force "$container" > /dev/null' EXIT

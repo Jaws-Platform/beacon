@@ -1,9 +1,12 @@
 GO ?= go
 
-.PHONY: image fixture-image check-go unit acceptance parity openapi check-openapi test
+.PHONY: image postgres-image fixture-image check-go unit acceptance parity openapi check-openapi test
 
 image:
 	docker build --platform linux/amd64 --tag jaws-beacon:local .
+
+postgres-image:
+	docker build --platform linux/amd64 --file Dockerfile.postgres --tag jaws-beacon-postgres:local .
 
 fixture-image:
 	docker build --platform linux/amd64 --file tests/image/Dockerfile.fixture --tag jaws-beacon-fixture:local .
@@ -21,8 +24,9 @@ unit:
 	bash tests/postgres_major.sh
 	BEACON_TEST_REQUIRE_POSTGRES=1 bash tests/with_postgres.sh $(GO) test $(GO_TEST_FLAGS) ./...
 
-# The controller image as ECS runs it, with DynamoDB Local and a fake Lambda.
-acceptance: image fixture-image
+# The controller image as ECS runs it, with DynamoDB Local and a fake Lambda,
+# and the PostgreSQL image archiving WAL to a stand-in bucket.
+acceptance: image postgres-image fixture-image
 	$(GO) test -tags image -count=1 ./tests/image/
 
 # The black-box suite on the Go controller, the last Python controller and

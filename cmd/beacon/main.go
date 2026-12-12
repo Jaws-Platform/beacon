@@ -5,6 +5,8 @@
 //	beacon healthcheck         exit 0 if the API port accepts connections
 //	beacon openapi <profile>   print the OpenAPI document of local or private
 //	beacon retry-id            derive a promotion retry identity from stdin
+//	beacon storage ...         claim the writer fence or archive a WAL file
+//	                           (the PostgreSQL image's helper)
 package main
 
 import (
@@ -59,8 +61,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case len(args) == 2 && args[1] == "retry-id":
 		return retryID(stdin, stdout, stderr)
+	case len(args) >= 2 && args[1] == "storage":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := app.RunStorage(ctx, args[2:], env); err != nil {
+			fmt.Fprintln(stderr, "storage:", err)
+			return 1
+		}
+		return 0
 	}
-	fmt.Fprintln(stderr, "usage: beacon [healthcheck | openapi <local|private> | retry-id]")
+	fmt.Fprintln(stderr, "usage: beacon [healthcheck | openapi <local|private> | retry-id | storage claim | storage archive PATH WALFILE]")
 	return 2
 }
 

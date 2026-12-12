@@ -41,11 +41,11 @@ make test
 
 `make unit` runs the Go tests. Decisions, parsing and adapters need nothing else. The use-case, private API and black-box process tests use a disposable PostgreSQL: the one named by `BEACON_TEST_POSTGRES_URL` (a superuser URL on `127.0.0.1`), or a throwaway container started for the run. The black-box suite starts the controller as a process and proves, among other things, that after a stop during a claim the next controller reconciles the same attempt and completes it once.
 
-`make acceptance` builds `jaws-beacon:local` and exercises its normal entry point against DynamoDB Local and a fake Lambda endpoint. The test uses two fictional projects. It stops Beacon while both checks are in the future, waits for the first to become overdue, and starts Beacon against the same table. It replays the observed wake and checks the worker's recorded attempt and simulated deployment count. The fixture runs in its own image and owns its test writes.
+`make acceptance` builds `jaws-beacon:local` and exercises its normal entry point against DynamoDB Local and a fake Lambda endpoint. The test uses two fictional projects. It stops Beacon while both checks are in the future, waits for the first to become overdue, and starts Beacon against the same table. It replays the observed wake and checks the worker's recorded attempt and simulated deployment count. It also builds `jaws-beacon-postgres:local` and checks that its server archives a completed WAL segment to a stand-in bucket. The fixture runs in its own image and owns its test writes.
 
 `make parity` runs the black-box suite against the last Python controller (v0.9.1) as well, and across a handoff between the two on one database, in both directions. It needs Python 3 and libpq.
 
-To build only the controller image, run `make image`. Base images are pinned by digest and Go modules by `go.sum`. Run `go mod vendor` first to build without network access. After changing a route, run `make openapi` to regenerate the API documents; `make check-openapi` fails when they are out of date.
+To build only the controller image, run `make image`; for the PostgreSQL image, `make postgres-image`. Base images are pinned by digest and Go modules by `go.sum`. Run `go mod vendor` first to build without network access. After changing a route, run `make openapi` to regenerate the API documents; `make check-openapi` fails when they are out of date.
 
 ## Paused private PostgreSQL API
 
@@ -69,7 +69,10 @@ Build the application and guarded PostgreSQL images for Linux ARM64 with
 The PostgreSQL image requires a hard NFS mount, an owner-controlled S3 writer
 grant, and either explicit empty-store bootstrap or the expected retained
 installation and database identity. Its normal runtime user cannot change
-schema or rewrite history.
+schema or rewrite history. The image carries the Beacon executable for
+`beacon storage claim`, which writes the grant, and `beacon storage archive`,
+which PostgreSQL runs for each completed WAL file. Neither overwrites an
+existing object.
 
 ### Private SSM qualification
 

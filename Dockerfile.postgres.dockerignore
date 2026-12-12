@@ -1,6 +1,11 @@
 *
-!requirements.txt
-!internal/postgres/schema/local_schema.sql
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!vendor/
+internal/testkit/
+**/*_test.go
 !rehearsal/storage_guard.sh
 !postgres/
 !postgres/**

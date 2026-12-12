@@ -2,10 +2,18 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -130,5 +138,85 @@ func TestRetryIdentityTool(t *testing.T) {
 		if status, stdout, stderr := invoke(malformed, "beacon", "retry-id"); status != 2 || stdout != "" || stderr == "" {
 			t.Errorf("input %q = %d %q", malformed, status, stdout)
 		}
+	}
+}
+
+// The PostgreSQL image archives WAL through this command. The bucket here is
+// a loopback stand-in that keeps the first object written under each key.
+func TestStorageArchiveWritesEachWALFileOnce(t *testing.T) {
+	type object struct{ body, digest string }
+	objects := map[string]object{}
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		held, exists := objects[r.URL.Path]
+		switch {
+		case r.Header.Get("X-Amz-Expected-Bucket-Owner") != "111111111111":
+			w.WriteHeader(http.StatusForbidden)
+		case r.Method == http.MethodHead && exists:
+			w.Header().Set("X-Amz-Version-Id", "v1")
+			w.Header().Set("X-Amz-Meta-Sha256", held.digest)
+		case r.Method == http.MethodPut && r.Header.Get("If-None-Match") == "*" && exists:
+			w.WriteHeader(http.StatusPreconditionFailed)
+		case r.Method == http.MethodPut && r.Header.Get("If-None-Match") == "*":
+			body, _ := io.ReadAll(r.Body)
+			objects[r.URL.Path] = object{string(body), r.Header.Get("X-Amz-Meta-Sha256")}
+			w.Header().Set("X-Amz-Version-Id", "v1")
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+	for name, value := range map[string]string{
+		"AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture", "AWS_SESSION_TOKEN": "", "AWS_REGION": "us-east-1",
+		"AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": "/nonexistent", "AWS_SHARED_CREDENTIALS_FILE": "/nonexistent",
+		"AWS_ENDPOINT_URL": "", "AWS_ENDPOINT_URL_S3": server.URL,
+		"BEACON_INSTALLATION": "sample", "BEACON_ACCOUNT": "111111111111", "BEACON_BACKUP_BUCKET": "backup",
+	} {
+		t.Setenv(name, value)
+	}
+	path := filepath.Join(t.TempDir(), "segment")
+	write := func(content string) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const segment, key = "000000010000000000000001", "/backup/sample/wal/000000010000000000000001"
+	sum := sha256.Sum256([]byte("first"))
+
+	write("first")
+	for attempt := range 2 { // PostgreSQL repeats an archive whose answer it lost.
+		if status, _, stderr := invoke("", "beacon", "storage", "archive", path, segment); status != 0 || stderr != "" {
+			t.Fatalf("attempt %d = %d %s", attempt, status, stderr)
+		}
+	}
+	if len(objects) != 1 || objects[key] != (object{"first", hex.EncodeToString(sum[:])}) {
+		t.Fatalf("objects = %+v", objects)
+	}
+	write("second")
+	status, _, stderr := invoke("", "beacon", "storage", "archive", path, segment)
+	if status != 1 || !strings.HasPrefix(stderr, "storage: ") || strings.Count(stderr, "\n") != 1 || objects[key].body != "first" {
+		t.Fatalf("a different file under an archived name = %d %q", status, stderr)
+	}
+	// A bucket of another account, a malformed name and an unknown command write nothing.
+	t.Setenv("BEACON_ACCOUNT", "222222222222")
+	if status, _, _ := invoke("", "beacon", "storage", "archive", path, "000000010000000000000002"); status != 1 {
+		t.Fatalf("another account's bucket = %d", status)
+	}
+	t.Setenv("BEACON_ACCOUNT", "111111111111")
+	for _, args := range [][]string{{"archive", path, "../" + segment}, {"archive", path}, {"release"}, {}} {
+		if status, stdout, stderr := invoke("", append([]string{"beacon", "storage"}, args...)...); status != 1 || stdout != "" || !strings.HasPrefix(stderr, "storage: ") {
+			t.Errorf("%v = %d %q", args, status, stderr)
+		}
+	}
+	// A claim outside a Fargate task has no task identity to record.
+	t.Setenv("BEACON_FENCE_BUCKET", "fence")
+	t.Setenv("ECS_CONTAINER_METADATA_URI_V4", server.URL)
+	if status, _, stderr := invoke("", "beacon", "storage", "claim"); status != 1 || !strings.Contains(stderr, "task metadata endpoint") {
+		t.Fatalf("claim = %d %q", status, stderr)
+	}
+	if len(objects) != 1 {
+		t.Fatalf("objects = %+v", objects)
 	}
 }

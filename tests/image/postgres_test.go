@@ -1,0 +1,123 @@
+//go:build image
+
+package image
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+var postgresImage = setting("BEACON_POSTGRES_IMAGE", "jaws-beacon-postgres:local")
+
+// archiveCommand is the setting postgres/start.sh gives the server.
+const archiveCommand = "archive_command=/usr/local/bin/beacon storage archive %p %f"
+
+// The PostgreSQL image refuses a start outside its guarded task, and its
+// storage helper is the Beacon executable: the image has no Python.
+func TestPostgresImageIsGuardedAndHasNoPython(t *testing.T) {
+	output, err := run("run", "--rm", "--network", "none", postgresImage)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 78 || !strings.Contains(output, "hard NFS mount is missing") {
+		t.Fatalf("an unbound start: %v\n%s", err, output)
+	}
+	listing := docker(t, "run", "--rm", "--network", "none", "--entrypoint", "/bin/bash", postgresImage, "-c",
+		`test -x /usr/local/bin/beacon && { compgen -c | grep -E '^(python|pip)'; ls -d /opt/* /app/*.py /app/postgres/*.py 2> /dev/null; true; }`)
+	if listing != "" {
+		t.Fatalf("the image contains\n%s", listing)
+	}
+	// Without a writer grant the entrypoint never reaches the server.
+	output, err = run("run", "--rm", "--network", "none", "--user", "postgres", "--entrypoint", "/usr/local/bin/beacon", postgresImage, "storage", "claim")
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.HasPrefix(output, "storage: ") {
+		t.Fatalf("a claim without a task: %v\n%s", err, output)
+	}
+}
+
+// The server of the production image archives a completed WAL segment through
+// the helper, as the postgres user and with the task's environment. The
+// entrypoint's mount guard and writer claim need Fargate, so the server is
+// started past them with the same archive settings.
+func TestPostgresImageArchivesWALThroughTheHelper(t *testing.T) {
+	script, err := os.ReadFile("../../postgres/start.sh")
+	if err != nil || !strings.Contains(string(script), "-c '"+archiveCommand+"'") || !strings.Contains(string(script), "\n/usr/local/bin/beacon storage claim\n") {
+		t.Fatalf("postgres/start.sh no longer uses the commands under test: %v", err)
+	}
+	network := fmt.Sprintf("beacon-archive-%d", time.Now().UnixNano())
+	docker(t, "network", "create", "--internal", network)
+	t.Cleanup(func() { _, _ = run("network", "rm", network) })
+	start := func(name string, args ...string) string {
+		t.Helper()
+		container := network + "-" + name
+		docker(t, append([]string{"run", "--detach", "--network", network, "--name", container}, args...)...)
+		t.Cleanup(func() { _, _ = run("rm", "-f", container) })
+		return container
+	}
+	bucket := start("bucket", fixtureImage, "bucket")
+	waitForLog(t, bucket, "fixture ready")
+	// An address, so the client keeps the bucket name in the path.
+	address := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", bucket)
+
+	args := []string{"--tmpfs", "/var/lib/postgresql/data", "--entrypoint", "docker-entrypoint.sh"}
+	for _, entry := range []string{
+		"POSTGRES_PASSWORD=fixture-owner", "BEACON_RUNTIME_PASSWORD=fixture-runtime", "AWS_REGION=us-east-1", "AWS_ACCESS_KEY_ID=local", "AWS_SECRET_ACCESS_KEY=local",
+		"AWS_EC2_METADATA_DISABLED=true", "AWS_ENDPOINT_URL_S3=http://" + address + ":8080",
+		"BEACON_INSTALLATION=sample", "BEACON_ACCOUNT=111111111111", "BEACON_BACKUP_BUCKET=backup",
+	} {
+		args = append(args, "-e", entry)
+	}
+	server := start("postgres", append(args, postgresImage, "postgres", "-c", "listen_addresses=127.0.0.1", "-c", "fsync=on",
+		"-c", "synchronous_commit=on", "-c", "archive_mode=on", "-c", "archive_timeout=300", "-c", archiveCommand)...)
+	query := func(sql string) (string, error) {
+		return run("exec", "--user", "postgres", server, "psql", "--no-psqlrc", "--tuples-only", "--no-align", "--host", "127.0.0.1",
+			"--command", sql)
+	}
+	// The entrypoint restarts the server once after initializing it; only the final one listens on TCP.
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		if _, err := query("SELECT 1"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("PostgreSQL did not start\n%s", docker(t, "logs", server))
+		}
+	}
+	segment, err := query("CREATE TABLE fixture (); SELECT pg_walfile_name(pg_switch_wal())")
+	if err != nil {
+		t.Fatal(segment)
+	}
+	segment = segment[strings.LastIndex(segment, "\n")+1:]
+
+	type object struct {
+		Path, SHA256, Declared, Owner, Encryption string
+		Bytes                                     int
+	}
+	var stored *object
+	for deadline := time.Now().Add(60 * time.Second); stored == nil; time.Sleep(250 * time.Millisecond) {
+		for _, line := range strings.Split(docker(t, "logs", bucket), "\n") {
+			var one object
+			if receipt, found := strings.CutPrefix(line, "object "); found && json.Unmarshal([]byte(receipt), &one) == nil &&
+				one.Path == "/backup/sample/wal/"+segment {
+				stored = &one
+			}
+		}
+		if stored == nil && time.Now().After(deadline) {
+			t.Fatalf("segment %s was not archived\n%s\n%s", segment, docker(t, "logs", bucket), docker(t, "logs", server))
+		}
+	}
+	if stored.Bytes != 16<<20 || stored.SHA256 != stored.Declared || stored.Owner != "111111111111" || stored.Encryption != "AES256" {
+		t.Fatalf("archived object = %+v", *stored)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		archiver, err := query("SELECT last_archived_wal >= '" + segment + "', failed_count FROM pg_stat_archiver")
+		if err == nil && archiver == "t|0" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pg_stat_archiver = %s\n%s", archiver, docker(t, "logs", server))
+		}
+	}
+}

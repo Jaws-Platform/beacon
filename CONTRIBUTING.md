@@ -14,7 +14,7 @@ make check-go check-openapi
 make test
 ```
 
-The optional commit-message hook uses the same commitlint rules as CI. The Node suite tests those rules, the scopes table, sample commit messages and the full commit pins on GitHub Actions. `make check-go` checks formatting, `go.mod` and vet. `make test` runs the Go tests against a disposable PostgreSQL, then builds the controller image and exercises a restart with DynamoDB Local and a fake Lambda endpoint. [Controller design](docs/architecture/controller-design.md) says where each kind of change belongs.
+The optional commit-message hook uses the same commitlint rules as CI. The Node suite tests those rules, the scopes table, sample commit messages and the full commit pins on GitHub Actions. `make check-go` checks formatting, `go.mod` and vet. `make test` runs the Go tests against a disposable PostgreSQL, then builds the controller and PostgreSQL images and exercises a restart with DynamoDB Local and a fake Lambda endpoint, and WAL archiving to a stand-in bucket. [Controller design](docs/architecture/controller-design.md) says where each kind of change belongs.
 
 Keep deployment decisions in `internal/operation` and `internal/promotion` free of HTTP, SQL and AWS, and pass time and identifiers in as arguments. Use fictional projects and loopback endpoints in tests. After changing a route, run `make openapi` and commit the regenerated documents. `make parity` compares behavior with the last Python controller.
 
@@ -49,7 +49,7 @@ Use a feature branch and a pull request for changes to `main`. Use a valid commi
 | `commitlint` | Every commit in the pull request range. Dependabot updates use a squash merge under their checked title. |
 | `pr-title` | The current title passes the commit rules, including after a title edit. |
 | `commitlint-rules` | Local commitlint rules, scope documentation, commit fixtures and action pins pass. |
-| `beacon-tests` | Formatting, modules, vet and the committed OpenAPI documents are current. The controller passes its race tests on PostgreSQL, and its image passes the restart acceptance test. |
+| `beacon-tests` | Formatting, modules, vet and the committed OpenAPI documents are current. The controller passes its race tests on PostgreSQL, and both images pass their acceptance tests. |
 
 `baseline-parity` runs the black-box suite on the Go controller, on the Python controller of v0.9.1 and across a handoff between them. `paired-images` builds both ARM64 images and checks that each rejects an unbound start.
 

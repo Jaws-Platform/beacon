@@ -2,7 +2,9 @@ package awsadapter
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -217,6 +219,77 @@ func TestPinnedEndpointsIgnoreConfiguredOverrides(t *testing.T) {
 		}
 		if len(sink.hosts) != 1 || sink.hosts[0] != want {
 			t.Errorf("pinned=%v reached %v, want %s", pinned, sink.hosts, want)
+		}
+	}
+}
+
+func TestPutOnceCreatesVersionedObjectsAndNeverOverwrites(t *testing.T) {
+	const digest = "9f86d081884c7d659a2feabf0af7a0c4f1b79ef0d70d6a7a8f6a9a1c0b2e0f00"
+	sum := sha256.Sum256([]byte("test"))
+	held := hex.EncodeToString(sum[:])
+	put, head := http.StatusOK, http.StatusOK
+	version, existing, metadata := "v1", "v1", held
+	loaded, calls := endpoint(t, func(received call) (int, http.Header, string) {
+		if received.method == "HEAD" {
+			return head, http.Header{"X-Amz-Version-Id": {existing}, "X-Amz-Meta-Sha256": {metadata}}, ""
+		}
+		return put, http.Header{"X-Amz-Version-Id": {version}}, ""
+	})
+	bucket := NewBucket(loaded, "111111111111")
+	store := func(retry bool) error {
+		return bucket.PutOnce(context.Background(), "backup", "sample/wal/000000010000000000000001", []byte("test"), retry)
+	}
+	if err := store(false); err != nil {
+		t.Fatal(err)
+	}
+	sent := (*calls)[0]
+	if len(*calls) != 1 || sent.method != "PUT" || sent.path != "/backup/sample/wal/000000010000000000000001" || sent.body != "test" ||
+		sent.header.Get("If-None-Match") != "*" || sent.header.Get("X-Amz-Expected-Bucket-Owner") != "111111111111" ||
+		sent.header.Get("X-Amz-Meta-Sha256") != held || sent.header.Get("X-Amz-Server-Side-Encryption") != "AES256" {
+		t.Fatalf("object request = %+v", sent)
+	}
+	// A bucket without versioning could lose the object to a later overwrite.
+	for _, version = range []string{"", "null"} {
+		if err := store(true); err == nil || !strings.Contains(err.Error(), "versioning") {
+			t.Errorf("version %q = %v", version, err)
+		}
+	}
+	version = "v1"
+
+	// An existing key ends a claim, and ends an archive unless it holds exactly this file.
+	put = http.StatusPreconditionFailed
+	before := len(*calls)
+	if err := store(false); err == nil {
+		t.Fatal("a second grant was accepted")
+	}
+	if len(*calls) != before+1 {
+		t.Fatalf("a refused grant made %d requests", len(*calls)-before)
+	}
+	if err := store(true); err != nil {
+		t.Fatalf("a repeated archive = %v", err)
+	}
+	check := (*calls)[len(*calls)-1]
+	if check.method != "HEAD" || check.path != sent.path || check.header.Get("X-Amz-Expected-Bucket-Owner") != "111111111111" {
+		t.Fatalf("check request = %+v", check)
+	}
+	for name, change := range map[string]func(){
+		"another file": func() { metadata = digest }, "no checksum": func() { metadata = "" },
+		"no version": func() { existing = "" }, "a null version": func() { existing = "null" },
+		"an unreadable object": func() { head = http.StatusForbidden },
+	} {
+		existing, metadata, head = "v1", held, http.StatusOK
+		change()
+		if err := store(true); err == nil {
+			t.Errorf("%s was accepted as archived", name)
+		}
+	}
+	existing, metadata, head = "v1", held, http.StatusOK
+
+	// Any other failure is reported without a second look.
+	for _, put = range []int{http.StatusConflict, http.StatusForbidden, http.StatusInternalServerError} {
+		before := len(*calls)
+		if err := store(true); err == nil || len(*calls) != before+1 {
+			t.Errorf("status %d = %v after %d requests", put, err, len(*calls)-before)
 		}
 	}
 }

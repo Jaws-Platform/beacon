@@ -1,8 +1,9 @@
 //go:build image
 
-// Package image tests the controller image exactly as ECS runs it: no
-// entrypoint or command override, in an isolated Docker network with DynamoDB
-// Local and a fake Lambda. `make acceptance` builds the images and runs it.
+// Package image tests the images. The controller image runs exactly as ECS
+// runs it: no entrypoint or command override, in an isolated Docker network
+// with DynamoDB Local and a fake Lambda. The PostgreSQL image archives WAL to
+// a stand-in bucket. `make acceptance` builds the images and runs the tests.
 package image
 
 import (
