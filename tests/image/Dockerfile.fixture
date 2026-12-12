@@ -1,0 +1,14 @@
+# Test double for `make acceptance`: DynamoDB seeding, a fake Lambda Invoke
+# endpoint and a stand-in bucket. It is never published.
+FROM --platform=$BUILDPLATFORM golang:1.26.10@sha256:cfa27959837144bf4649802ba38e59daffd0dd2a7994aa83daaf113285b0f551 AS build
+
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOFLAGS=-buildvcs=false \
+    go build -trimpath -o /out/fixture ./tests/image/fixture
+
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+
+COPY --from=build /out/fixture /fixture
+ENTRYPOINT ["/fixture"]

@@ -10,6 +10,8 @@ Beacon is the JAWS controller that wakes a project's release worker when a recor
 
 [Beacon High-Level Architecture Design](docs/architecture/JAWS-Beacon-High-Level-Architecture-Design.md) describes the bundled PostgreSQL profile, API and network boundaries, and release flow.
 
+The controller is one Go executable in an image without a shell or interpreter. [Controller design](docs/architecture/controller-design.md) covers the source layout, runtime modes and tests. The v1 HTTP API is described by [openapi/private.json](openapi/private.json) and [openapi/local.json](openapi/local.json). [Replacing the Python controller](docs/operations/go-controller-cutover.md) covers cutover and rollback from v0.9.1.
+
 ## Legacy DynamoDB Core integration
 
 Core v0.7.0 supplies `RELEASE_TABLE` (the DynamoDB table name) and `PROJECT_WORKERS` (a JSON object mapping each enrolled project to its exact Lambda function ARN). The image targets Linux x86_64 and uses the AWS SDK's region and task credentials. The integration baseline is Core v0.7.0 with Contract v0.7.0. [Released installer](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/internal/provider/releasetooling/module/main.tf) · [Operator guide](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/examples/release-tooling/README.md) · [Contract](https://github.com/Jaws-Platform/contract/tree/b2583f6a847ec893ec0653bd69b5c94090e9cfca)
@@ -29,17 +31,21 @@ For each due row Beacon invokes the worker mapped to that partition with Lambda 
 
 The worker must reread its release, conditionally claim the current attempt, reconcile any prior provider operation and verify required gate evidence before changing a target. Beacon has permission to query enrolled partitions and invoke their workers. Core v0.7.0 gives the installed workers project-scoped reads. Durable claims and target actions in AWS require a qualified worker and corresponding IAM changes.
 
-## Run the restart acceptance test
+## Build and test
 
-From this repository, with Make, Python 3.9 or later and Docker configured to run Linux/amd64 containers, run
+From this repository, with Make, Go 1.26.10 or later and Docker configured to run Linux/amd64 containers, run
 
 ```sh
 make test
 ```
 
-This builds `jaws-beacon:local`, runs its unit tests, and exercises its normal entry point against DynamoDB Local and a fake Lambda endpoint. The test uses two fictional projects. It stops Beacon while both checks are in the future, waits for the first to become overdue, and starts Beacon against the same table. It replays the observed wake and checks the worker's recorded attempt and simulated deployment count. The local fixture owns its test writes. The final output identifies the workers, release and attempt used in the check.
+`make unit` runs the Go tests. Decisions, parsing and adapters need nothing else. The use-case, private API and black-box process tests use a disposable PostgreSQL: the one named by `BEACON_TEST_POSTGRES_URL` (a superuser URL on `127.0.0.1`), or a throwaway container started for the run. The black-box suite starts the controller as a process and proves, among other things, that after a stop during a claim the next controller reconciles the same attempt and completes it once.
 
-To build only the controller image, run `make image`. The base image is pinned by digest and Python dependencies by version and hash. Image publication by digest, customer installation, admission, production worker claims, gate evidence and target recovery are subsequent milestones.
+`make acceptance` builds `jaws-beacon:local` and exercises its normal entry point against DynamoDB Local and a fake Lambda endpoint. The test uses two fictional projects. It stops Beacon while both checks are in the future, waits for the first to become overdue, and starts Beacon against the same table. It replays the observed wake and checks the worker's recorded attempt and simulated deployment count. It also builds `jaws-beacon-postgres:local` and checks that its server archives a completed WAL segment to a stand-in bucket. The fixture runs in its own image and owns its test writes.
+
+`make parity` runs the black-box suite against the last Python controller (v0.9.1) as well, and across a handoff between the two on one database, in both directions. It needs Python 3 and libpq.
+
+To build only the controller image, run `make image`; for the PostgreSQL image, `make postgres-image`. Base images are pinned by digest and Go modules by `go.sum`. Run `go mod vendor` first to build without network access. After changing a route, run `make openapi` to regenerate the API documents; `make check-openapi` fails when they are out of date.
 
 ## Paused private PostgreSQL API
 
@@ -63,7 +69,10 @@ Build the application and guarded PostgreSQL images for Linux ARM64 with
 The PostgreSQL image requires a hard NFS mount, an owner-controlled S3 writer
 grant, and either explicit empty-store bootstrap or the expected retained
 installation and database identity. Its normal runtime user cannot change
-schema or rewrite history.
+schema or rewrite history. The image carries the Beacon executable for
+`beacon storage claim`, which writes the grant, and `beacon storage archive`,
+which PostgreSQL runs for each completed WAL file. Neither overwrites an
+existing object.
 
 ### Private SSM qualification
 
@@ -86,9 +95,9 @@ before another can proceed. The stored receipt identifies the running revision,
 gate command and evidence checksum. Completion covers this one enrolled
 target. A separate stage needs its own promotion and recovery authority.
 
-Run `python3 tests/acceptance/private_ssm.py --disposable-dsn <dsn>` against a
-disposable local PostgreSQL database to verify the scoped admission and retry
-contract.
+Run `go test ./internal/control/ ./tests/acceptance/` with
+`BEACON_TEST_POSTGRES_URL` naming a disposable local PostgreSQL to verify the
+scoped admission and retry contract.
 
 ### Held promotion registration
 
@@ -172,7 +181,8 @@ record the outcome before retrying. A retry keeps the same project, completed op
 held policy. Use a newly pinned execution binding and a fresh signed window. Include a `retry` object
 alongside the envelope with the previous row’s `version`, `previous_approval_id`, `forward_execution_id`,
 `recovery_execution_id` and the SHA-256 `reconciliation_digest` of the owner's private evidence.
-Set `approval_id` with `private_promotion.retry_id(approval, retry)` before signing the payload.
+Set `approval_id` to the output of `beacon retry-id`, which reads `{"approval": {...}, "retry": {...}}`
+on standard input, before signing the payload.
 The UUID binds the reconciliation and approval fields to the signature verified by the Worker.
 The owner is responsible for validating the evidence itself.
 

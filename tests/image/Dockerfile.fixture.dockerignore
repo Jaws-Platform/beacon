@@ -1,0 +1,5 @@
+*
+!go.mod
+!go.sum
+!vendor/
+!tests/image/fixture/

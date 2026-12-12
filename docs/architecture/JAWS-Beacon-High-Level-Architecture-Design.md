@@ -4,6 +4,8 @@
 
 ![Beacon control plane, public and private request paths, outbound NAT, and workload-account release flow](JAWS-Beacon-Architecture.svg)
 
+The controller's source layout, runtime modes and tests are described in [Beacon controller design](controller-design.md).
+
 ## Installation profiles
 
 | Choice | Released behavior |

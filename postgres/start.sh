@@ -24,10 +24,10 @@ case "${BEACON_STORAGE_MODE:-}" in
 esac
 
 # The owner clears this grant only after positively verifying the old task stopped.
-/opt/beacon-python/bin/python /app/postgres/storage.py claim
+/usr/local/bin/beacon storage claim
 if [[ $BEACON_STORAGE_MODE == bootstrap ]]; then
     printf '%s\n' "${BEACON_INSTALLATION:?installation required}" > /database/installation
 fi
 exec docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1 -c fsync=on -c synchronous_commit=on \
     -c archive_mode=on -c archive_timeout=300 \
-    -c 'archive_command=/opt/beacon-python/bin/python /app/postgres/storage.py archive %p %f'
+    -c 'archive_command=/usr/local/bin/beacon storage archive %p %f'

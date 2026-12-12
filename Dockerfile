@@ -1,14 +1,20 @@
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+# The controller is one static Go executable on a base with CA roots and no
+# shell or interpreter. With a vendor directory (`go mod vendor`) the build
+# needs no network.
+FROM --platform=$BUILDPLATFORM golang:1.26.10@sha256:cfa27959837144bf4649802ba38e59daffd0dd2a7994aa83daaf113285b0f551 AS build
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends libpq5 \
-    && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt .
-RUN python -m pip install --disable-pip-version-check --no-cache-dir \
-    --only-binary=:all: --require-hashes -r requirements.txt
-COPY beacon.py .
-COPY private_promotion.py private_api.py private_canary.py private_ssm.py local_api.py local_operations.py local_postgres.py local_schema_version.py local_schema.sql legacy_readback.py .
-COPY private_schema_release.json .
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOFLAGS=-buildvcs=false \
+    go build -trimpath -ldflags="-s -w" -o /out/beacon ./cmd/beacon \
+    # Release Tooling's task definition probes the container with
+    # `python -c "import socket; ..."`. The executable answers that one probe
+    # under this name (cmd/beacon); there is no Python in the image.
+    && ln -s beacon /out/python
+
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+
+COPY --from=build /out/ /usr/local/bin/
 USER 65532:65532
-ENTRYPOINT ["python", "-m", "beacon"]
+ENTRYPOINT ["/usr/local/bin/beacon"]
