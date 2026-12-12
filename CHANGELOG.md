@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/Jaws-Platform/beacon/compare/v0.9.1...v0.10.0) (2026-12-12)
+
+
+### Features
+
+* **controller:** rewrite the controller as one go executable ([#35](https://github.com/Jaws-Platform/beacon/issues/35)) ([55e4b91](https://github.com/Jaws-Platform/beacon/commit/55e4b911667f976b721ff6a7c6c86a9dcd2a018a))
+
 ## [0.9.1](https://github.com/Jaws-Platform/beacon/compare/v0.9.0...v0.9.1) (2026-12-12)
 
 
