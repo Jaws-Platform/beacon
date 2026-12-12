@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,12 @@ func TestPostgresImageIsGuardedAndHasNoPython(t *testing.T) {
 		`test -x /usr/local/bin/beacon && { compgen -c | grep -E '^(python|pip)'; ls -d /opt/* /app/*.py /app/postgres/*.py 2> /dev/null; true; }`)
 	if listing != "" {
 		t.Fatalf("the image contains\n%s", listing)
+	}
+	// The helper reaches S3 over TLS, so the image needs CA roots the postgres user can read.
+	roots := docker(t, "run", "--rm", "--network", "none", "--user", "postgres", "--entrypoint", "/bin/bash", postgresImage, "-c",
+		`grep -c 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt`)
+	if count, err := strconv.Atoi(strings.TrimSpace(roots)); err != nil || count < 50 {
+		t.Fatalf("the image carries %q CA roots", roots)
 	}
 	// Without a writer grant the entrypoint never reaches the server.
 	output, err = run("run", "--rm", "--network", "none", "--user", "postgres", "--entrypoint", "/usr/local/bin/beacon", postgresImage, "storage", "claim")
