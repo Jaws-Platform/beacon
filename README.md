@@ -180,3 +180,16 @@ Only a held, failed recovery with both execution IDs and no pending wake can be 
 Beacon appends a new forward attempt under the project lock and preserves the old events.
 The original envelope cannot wake the new attempt. A different active or unresolved operation
 still blocks admission. Keep the retry object with the route on restart.
+
+### Reading the latest promotion
+
+Use `jaws beacon status --project NAME --operation-id ID` with the existing project reader.
+The single-operation GET keeps the original operation's `status`. When a promotion has started,
+the separate `promotion` object shows the latest state, phase, version, execution IDs, due time,
+outcome and any evidence digest. A completed operation can have a failed promotion.
+Check `promotion.state` for `promoted`, `recovered` or `held`.
+
+The response includes the SHA-256 hex digest of the decoded approval payload and, for a retry,
+the digest of its compact, sorted JSON reference. It omits the envelope and retry inputs.
+This lookup reads only the latest promotion record even when the full event history exceeds
+a gateway response limit. Event history and list responses are unchanged.

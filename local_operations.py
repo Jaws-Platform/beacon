@@ -1,5 +1,7 @@
 """Durable operation transitions for the first local deployment slice."""
 
+import base64
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -125,7 +127,25 @@ class Operations:
 
     def lookup(self, operation_id):
         with self.database.transaction() as run:
-            return self._serialize(self._row(run, operation_id))
+            operation = self._serialize(self._row(run, operation_id))
+            rows = run("""
+                SELECT detail FROM beacon_local.events
+                WHERE project = $1 AND operation_id = $2 AND type = 'promotion_execution_state'
+                ORDER BY sequence DESC LIMIT 1
+                """, self.project, operation_id)
+            if rows:
+                detail = json.loads(rows[0]["detail"])
+                # Keep Development status intact and never echo the approval or retry inputs.
+                keys = ("state", "phase", "version", "execution_id", "forward_execution_id",
+                        "due_at", "outcome", "evidence_digest")
+                summary = {key: detail[key] for key in keys if key in detail}
+                payload = base64.b64decode(detail["envelope"]["payload"], validate=True)
+                summary["payload_sha256"] = hashlib.sha256(payload).hexdigest()
+                if "retry" in detail:
+                    retry = json.dumps(detail["retry"], sort_keys=True, separators=(",", ":")).encode()
+                    summary["retry_sha256"] = hashlib.sha256(retry).hexdigest()
+                operation["promotion"] = summary
+            return operation
 
     def list(self):
         with self.database.transaction() as run:
