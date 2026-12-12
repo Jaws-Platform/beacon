@@ -33,7 +33,7 @@ The worker must reread its release, conditionally claim the current attempt, rec
 
 ## Upgrade an installation
 
-Each release publishes the Beacon and PostgreSQL images as ARM64 OCI archives with `SHA256SUMS` and `oci-manifests.txt`, and pushes the same images, with the same digests, to JAWS's ECR Public repositories `jaws-beacon` and `jaws-postgres` (tag `vX.Y.Z`). Run them from a private copy by digest: an ECR pull-through cache rule for `public.ecr.aws` makes one. To move an installed PostgreSQL-runtime Beacon to a release, use the JAWS CLI from Core v0.25.0 or later with a role in the Tooling account.
+Each release publishes the Beacon and PostgreSQL images as ARM64 OCI archives with `SHA256SUMS` and `oci-manifests.txt`, and pushes the same images, with the same digests, to JAWS's ECR Public repositories `jaws-beacon` and `jaws-postgres` (tag `vX.Y.Z`). [jaws.hcl](jaws.hcl) declares those repositories and the publish job to JAWS, which creates them and the role the release workflow assumes. Run them from a private copy by digest: an ECR pull-through cache rule for `public.ecr.aws` makes one. To move an installed PostgreSQL-runtime Beacon to a release, use the JAWS CLI from Core v0.25.0 or later with a role in the Tooling account.
 
 ```sh
 jaws beacon upgrade preview --service-arn "$service" --plan beacon-upgrade.json
