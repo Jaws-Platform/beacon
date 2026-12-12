@@ -164,3 +164,19 @@ authority for only those keys. The bucket must deny replacement and deletion of
 the markers during the qualification and recovery window. Retain both markers
 across database restores and reconcile an ambiguous provider outcome before
 closing the run. Each run ID is single use.
+
+### Retrying after manual recovery
+
+If recovery reports a terminal failure, the owner must independently reconcile both targets and
+record the outcome before retrying. A retry keeps the same project, completed operation, image and
+held policy. Use a newly pinned execution binding and a fresh signed window. Include a `retry` object
+alongside the envelope with the previous row’s `version`, `previous_approval_id`, `forward_execution_id`,
+`recovery_execution_id` and the SHA-256 `reconciliation_digest` of the owner's private evidence.
+Set `approval_id` with `private_promotion.retry_id(approval, retry)` before signing the payload.
+The UUID binds the reconciliation and approval fields to the signature verified by the Worker.
+The owner is responsible for validating the evidence itself.
+
+Only a held, failed recovery with both execution IDs and no pending wake can be superseded.
+Beacon appends a new forward attempt under the project lock and preserves the old events.
+The original envelope cannot wake the new attempt. A different active or unresolved operation
+still blocks admission. Keep the retry object with the route on restart.

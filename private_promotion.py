@@ -1,11 +1,13 @@
 """Schedule a single approved successor without reopening the Development operation."""
 
 import base64
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
+from typing import Optional
 
 from local_api import DIGEST, matches
 from local_operations import OperationError
@@ -37,10 +39,31 @@ class Route:
     envelope: dict
     worker_arn: str
     worker_role_id: str
+    retry: Optional[dict] = None
 
     @property
     def operation(self):
         return self.approval["operation_id"]
+
+
+def retry_id(approval, retry):
+    """Commit the owner-reviewed reconciliation to the signed UUID without changing the worker protocol."""
+    fields = {key: value for key, value in approval.items() if key != "approval_id"}
+    body = json.dumps(["promotion-retry-v1", fields, retry], separators=(",", ":"), sort_keys=True)
+    data = bytearray(hashlib.sha256(body.encode()).digest()[:16])
+    data[6] = (data[6] & 15) | 128
+    data[8] = (data[8] & 63) | 128
+    return str(UUID(bytes=bytes(data)))
+
+
+def check_retry(approval, retry):
+    ids = ("previous_approval_id", "forward_execution_id", "recovery_execution_id")
+    if (not isinstance(retry, dict) or set(retry) != {*ids, "version", "reconciliation_digest"}
+            or not all(uuid(retry[k]) for k in ids) or len({retry[k] for k in ids}) != 3
+            or type(retry["version"]) is not int or retry["version"] < 1
+            or not matches(DIGEST, retry["reconciliation_digest"])
+            or approval["approval_id"] != retry_id(approval, retry)):
+        raise ValueError("Retry requires a signed reference to the reconciled recovery")
 
 
 def load_routes(serialized, grants, held, region):
@@ -53,7 +76,7 @@ def load_routes(serialized, grants, held, region):
               "approved_at", "execute_before", "recover_before"}
     evidence_fields = {"policy_evidence_digest", "strength_evidence_digest"}
     for project, value in config.items():
-        if not isinstance(value, dict) or set(value) != {"worker_arn", "payload", "signature"}:
+        if not isinstance(value, dict) or set(value) - {"retry"} != {"worker_arn", "payload", "signature"}:
             raise ValueError("Promotion execution requires a numbered Worker and signed approval")
         worker = value["worker_arn"]
         roles = [role for role, grant in grants.get(project, {}).items() if grant == ["worker"]]
@@ -80,7 +103,10 @@ def load_routes(serialized, grants, held, region):
         begins, ends, recovery = (utc(approval[key]) for key in ("approved_at", "execute_before", "recover_before"))
         if not begins < ends < recovery or recovery - begins > timedelta(hours=24):
             raise ValueError("Approval must bound forward and recovery time within 24 hours")
-        routes[project] = Route(approval, {key: value[key] for key in ("payload", "signature")}, worker, roles[0])
+        if "retry" in value:
+            check_retry(approval, value["retry"])
+        routes[project] = Route(approval, {key: value[key] for key in ("payload", "signature")},
+                                worker, roles[0], value.get("retry"))
     return routes
 
 
@@ -98,20 +124,41 @@ class Promotion:
     def write(self, run, state):
         self.ops._event(run, self.route.operation, EVENT, **state)
 
+    def matches_recovery(self, state, retry):
+        prior = json.loads(base64.b64decode(state["envelope"]["payload"], validate=True))
+        current = self.route.approval
+        return (state["state"] == "held" and state["phase"] == "recovery" and state["outcome"] == "failed"
+                and state["due_at"] is None and state["version"] == retry["version"]
+                and state["forward_execution_id"] == retry["forward_execution_id"]
+                and state["execution_id"] == retry["recovery_execution_id"]
+                and prior["approval_id"] == retry["previous_approval_id"]
+                and prior["approval_id"] != current["approval_id"]
+                and prior["execution_binding_digest"] != current["execution_binding_digest"]
+                and utc(prior["approved_at"]) < utc(current["approved_at"])
+                and all(prior[k] == current[k] for k in ("project", "operation_id", "digest", "held_policy_digest")))
+
     def enroll(self, run):
         # Serialize across different original operations within this project.
         run("SELECT pg_advisory_xact_lock(hashtext($1), hashtext('jaws-private-ssm'))", self.ops.project)
         self.ops._row(run, self.route.operation, for_update=True)
         existing = self.read(run)
-        if existing:
-            if existing["envelope"] != self.route.envelope:
+        retry = self.route.retry
+        if existing and existing["envelope"] == self.route.envelope:
+            if existing.get("retry") != retry:
                 raise OperationError(409, "promotion_approval_changed")
             return
+        if existing and retry is None:
+            raise OperationError(409, "promotion_approval_changed")
+        if retry is not None:
+            check_retry(self.route.approval, retry)
+            if not existing or not self.matches_recovery(existing, retry):
+                raise OperationError(409, "promotion_retry_not_reconciled")
         if run("""SELECT 1 FROM (
                      SELECT DISTINCT ON (operation_id) detail FROM beacon_local.events
-                     WHERE project = $1 AND type = $2 ORDER BY operation_id, sequence DESC
+                     WHERE project = $1 AND type = $2 AND operation_id <> $3
+                     ORDER BY operation_id, sequence DESC
                    ) AS latest WHERE latest.detail->>'state' NOT IN ('promoted','recovered')""",
-               self.ops.project, EVENT):
+               self.ops.project, EVENT, self.route.operation):
             raise OperationError(409, "another_project_promotion_must_be_reconciled")
         if run("""SELECT 1 FROM beacon_local.operations AS operation
                    WHERE operation.project = $1 AND operation.next_check_at IS NOT NULL
@@ -123,7 +170,8 @@ class Promotion:
         if not utc(self.route.approval["approved_at"]) <= now < utc(self.route.approval["execute_before"]):
             raise OperationError(409, "promotion_approval_window_closed")
         self.write(run, {"envelope": self.route.envelope, "state": "active", "phase": "forward", "version": 0,
-                         "execution_id": "", "forward_execution_id": "", "due_at": now.isoformat(), "outcome": "approved"})
+                         "execution_id": "", "forward_execution_id": "", "due_at": now.isoformat(), "outcome": "approved",
+                         **({"retry": retry} if retry else {})})
 
     def due(self):
         with self.ops.database.transaction(read_only=True) as run:
