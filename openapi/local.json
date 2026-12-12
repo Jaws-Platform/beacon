@@ -1,0 +1,1271 @@
+{
+  "components": {
+    "schemas": {
+      "Accepted": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "AdmissionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Stable idempotency key.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "Claim": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "deploy",
+              "reconcile_deploy",
+              "observe",
+              "verify_approval"
+            ],
+            "type": "string"
+          },
+          "approval": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_id": {
+            "type": "string"
+          },
+          "claim_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "ssm_scope": {
+            "$ref": "#/components/schemas/Scope"
+          }
+        },
+        "required": [
+          "action",
+          "claim_version",
+          "attempt_id",
+          "digest",
+          "operation_id",
+          "project",
+          "approval"
+        ],
+        "type": "object"
+      },
+      "Empty": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "Envelope": {
+        "additionalProperties": false,
+        "properties": {
+          "payload": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "EnvelopeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "payload": {
+            "description": "Base64 of the signed approval bytes, at most 1200 bytes decoded.",
+            "type": "string"
+          },
+          "signature": {
+            "description": "Base64 of the 64-byte signature.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "Event": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "detail": {},
+          "sequence": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "type",
+          "detail",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "EventList": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "type": "object"
+      },
+      "Health": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "ok"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "Operation": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "cancel_requested_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "healthy_since": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hold_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_observed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_check_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "promotion": {
+            "$ref": "#/components/schemas/PromotionSummary",
+            "description": "Latest promotion. Only the single-operation lookup returns it."
+          },
+          "provider_action_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publication": {
+            "$ref": "#/components/schemas/Publication",
+            "description": "Returned by a CI submission and its replays."
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "admitted",
+              "deploying",
+              "baking",
+              "awaiting_approval",
+              "completed",
+              "cancelling",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "operation_id",
+          "request_id",
+          "digest",
+          "attempt_id",
+          "status",
+          "hold_reason",
+          "next_check_at",
+          "provider_action_id",
+          "healthy_since",
+          "last_observed_at",
+          "cancel_requested_at"
+        ],
+        "type": "object"
+      },
+      "OperationList": {
+        "additionalProperties": false,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/Operation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "type": "object"
+      },
+      "PromotionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "due_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence_digest": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "forward_execution_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "payload_sha256": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "retry_sha256": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "phase",
+          "version",
+          "execution_id",
+          "forward_execution_id",
+          "due_at",
+          "outcome",
+          "payload_sha256"
+        ],
+        "type": "object"
+      },
+      "Publication": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment": {
+            "type": "string"
+          },
+          "evidence_digest": {
+            "type": "string"
+          },
+          "policy_revision": {
+            "type": "string"
+          },
+          "source_repository": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_repository",
+          "deployment",
+          "policy_revision"
+        ],
+        "type": "object"
+      },
+      "ReportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_result": {
+            "description": "Required when reporting a verify_approval claim.",
+            "enum": [
+              "valid",
+              "invalid",
+              "wrong_attempt"
+            ],
+            "type": "string"
+          },
+          "attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "claim_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "healthy": {
+            "type": "boolean"
+          },
+          "observed_digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "provider_action_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim_version",
+          "attempt_id",
+          "provider_action_id",
+          "observed_digest",
+          "healthy"
+        ],
+        "type": "object"
+      },
+      "Scope": {
+        "additionalProperties": false,
+        "properties": {
+          "binding_digest": {
+            "type": "string"
+          },
+          "deployment": {
+            "type": "string"
+          },
+          "policy_revision": {
+            "type": "string"
+          },
+          "source_repository": {
+            "type": "string"
+          },
+          "worker_arn": {
+            "type": "string"
+          },
+          "worker_role_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment",
+          "policy_revision",
+          "source_repository",
+          "binding_digest",
+          "worker_arn",
+          "worker_role_id"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "roleToken": {
+        "description": "The token of the role named by x-jaws-role. Readers use the submitter token.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Loopback development profile (BEACON_MODE=local-api). One project, one bearer token per role.",
+    "title": "JAWS Beacon local API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/healthz": {
+      "get": {
+        "description": "Liveness of the controller process. The gateways do not expose this route.",
+        "operationId": "get-health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "Origin health",
+        "x-jaws-exposure": [
+          "loopback"
+        ]
+      }
+    },
+    "/v1/projects/{project}/operations": {
+      "get": {
+        "description": "The 50 most recently created operations of the project, newest first.",
+        "operationId": "list-operations",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "List operations",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "reader"
+      },
+      "post": {
+        "description": "The image is identified by its immutable digest. Returns 201 when the request ID is new and 200 with the original operation when the same intent is replayed. A different digest or publication under the same request ID is a 409 and changes nothing.",
+        "operationId": "submit-operation",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdmissionRequest"
+              }
+            }
+          },
+          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "Submit an operation",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "submitter"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}": {
+      "get": {
+        "description": "The operation keeps its own status. When a promotion has started, the promotion object summarizes its latest journal entry and identifies the approval and retry inputs by digest only.",
+        "operationId": "get-operation",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operation UUID returned by admission.",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "Operation UUID returned by admission.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "Read an operation",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "reader"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/approval": {
+      "post": {
+        "description": "Beacon stores the envelope and answers 202 awaiting_verification. Receipt is not verification: the project Worker verifies the signature on its next claim.",
+        "operationId": "submit-approval",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operation UUID returned by admission.",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "Operation UUID returned by admission.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvelopeRequest"
+              }
+            }
+          },
+          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "Submit a signed approval",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "issuer"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/cancel": {
+      "post": {
+        "description": "Returns 200 with status cancelled, or 202 with status cancelling while an issued launch claim may still reach the provider. Completed work is refused with 409 operation_completed.",
+        "operationId": "cancel-operation",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operation UUID returned by admission.",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "Operation UUID returned by admission.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "Cancel an operation",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "canceller"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/claim": {
+      "post": {
+        "description": "Returns 200 with a leased claim, or an empty 204 when no work is available to this Worker.",
+        "operationId": "claim-operation",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operation UUID returned by admission.",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "Operation UUID returned by admission.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Claim"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "Claim the next action",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "worker"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/events": {
+      "get": {
+        "description": "Every event of the operation in sequence order. History is never truncated.",
+        "operationId": "list-operation-events",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operation UUID returned by admission.",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "Operation UUID returned by admission.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "Read an operation's history",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "reader"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/report": {
+      "post": {
+        "description": "An accepted report is an empty 204. A stale or mismatched report is a 409 and advances nothing.",
+        "operationId": "report-operation",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operation UUID returned by admission.",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "Operation UUID returned by admission.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportRequest"
+              }
+            }
+          },
+          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "roleToken": []
+          }
+        ],
+        "summary": "Report a claimed action",
+        "x-jaws-exposure": [
+          "loopback"
+        ],
+        "x-jaws-role": "worker"
+      }
+    }
+  }
+}
