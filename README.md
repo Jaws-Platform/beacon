@@ -31,6 +31,17 @@ For each due row Beacon invokes the worker mapped to that partition with Lambda 
 
 The worker must reread its release, conditionally claim the current attempt, reconcile any prior provider operation and verify required gate evidence before changing a target. Beacon has permission to query enrolled partitions and invoke their workers. Core v0.7.0 gives the installed workers project-scoped reads. Durable claims and target actions in AWS require a qualified worker and corresponding IAM changes.
 
+## Upgrade an installation
+
+Each release publishes the Beacon and PostgreSQL images as ARM64 OCI archives with `SHA256SUMS` and `oci-manifests.txt`. To move an installed PostgreSQL-runtime Beacon to a release, use the JAWS CLI from Core v0.25.0 or later with a role in the Tooling account.
+
+```sh
+jaws beacon upgrade preview --service-arn "$service" --plan beacon-upgrade.json
+jaws beacon upgrade apply --plan beacon-upgrade.json --plan-sha256 <digest printed by the preview>
+```
+
+The preview changes nothing. The apply copies both images into the installation's private ECR, refuses a PostgreSQL major change, stops the task, proves the stop, clears the writer grant, starts one task on the new images and verifies it. If the new task does not become healthy, it returns to the earlier images. [Steps, recovery and permissions](https://github.com/Jaws-Platform/core/blob/main/docs/beacon-upgrades.md)
+
 ## Build and test
 
 From this repository, with Make, Go 1.26.10 or later and Docker configured to run Linux/amd64 containers, run
