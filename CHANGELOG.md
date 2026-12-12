@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/Jaws-Platform/beacon/compare/v0.9.0...v0.9.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **controller:** return the latest promotion in operation status ([870d87a](https://github.com/Jaws-Platform/beacon/commit/870d87a95a7f5709866b9099c2b05d1cb3f6ecdc))
+
 ## [0.9.0](https://github.com/Jaws-Platform/beacon/compare/v0.8.1...v0.9.0) (2026-12-12)
 
 
