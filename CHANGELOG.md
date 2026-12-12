@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/Jaws-Platform/beacon/compare/v0.8.1...v0.9.0) (2026-12-12)
+
+
+### Features
+
+* **controller:** admit a signed retry after reconciled recovery ([eaf31c2](https://github.com/Jaws-Platform/beacon/commit/eaf31c22ee501d385884dd6e7dfc18131eef36ef))
+
 ## [0.8.1](https://github.com/Jaws-Platform/beacon/compare/v0.8.0...v0.8.1) (2026-12-11)
 
 
