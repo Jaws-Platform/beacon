@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/Jaws-Platform/beacon/compare/v0.10.3...v0.11.0) (2026-12-13)
+
+
+### Features
+
+* **controller:** add bounded GPU campaign and recovery decisions ([1252093](https://github.com/Jaws-Platform/beacon/commit/12520935ed5a9d3c330bb3ce5d3ee379a73e155c))
+
 ## [0.10.3](https://github.com/Jaws-Platform/beacon/compare/v0.10.2...v0.10.3) (2026-12-13)
 
 
