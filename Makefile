@@ -35,13 +35,13 @@ parity:
 	bash tests/parity.sh
 
 openapi:
-	@for profile in local private; do \
+	@for profile in local private gpu; do \
 		$(GO) run ./cmd/beacon openapi $$profile > openapi/$$profile.json.new \
 			&& mv openapi/$$profile.json.new openapi/$$profile.json || exit 1; \
 	done
 
 check-openapi:
-	@for profile in local private; do \
+	@for profile in local private gpu; do \
 		$(GO) run ./cmd/beacon openapi $$profile | diff -u openapi/$$profile.json - > /dev/null \
 			|| { echo "openapi/$$profile.json is out of date. Run: make openapi" >&2; exit 1; }; \
 	done

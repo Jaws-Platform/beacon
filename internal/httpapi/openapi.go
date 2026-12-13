@@ -155,6 +155,8 @@ func (r *registry) describeRequest(rt route, op *huma.Operation) {
 func Document(profile string) ([]byte, error) {
 	options := Options{}
 	switch profile {
+	case "gpu":
+		return gpuDocument()
 	case "local":
 		options.Profile = Local
 	case "private":
