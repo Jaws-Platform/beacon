@@ -213,6 +213,9 @@ func (g GPU) Do(ctx context.Context, c GPUCall) (any, error) {
 }
 
 func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollment, person gpu.Principal) (any, error) {
+	// DispatchEnabled belongs to this call's value receiver. Consult the
+	// independent installation journal inside the project transaction.
+	g.DispatchEnabled = g.DispatchEnabled && gpu.DispatchAllowed(g.Journal, g.Root, e.Policy.Binding, now.Unix())
 	p := e.Policy
 	deny := operation.ErrForbidden("gpu_access_denied")
 	switch c.Action {
@@ -445,10 +448,7 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 	}
 	switch c.Action {
 	case "claim":
-		if !g.DispatchEnabled && !r.State.Outstanding {
-			return nil, nil
-		}
-		return r.claim(tx, p, c, now)
+		return r.claim(tx, p, c, now, g.DispatchEnabled)
 	case "confirm":
 		m := *c.Input.(*gpu.Confirm)
 		if r.Claimant != c.Actor || !g.DispatchEnabled || !r.matches(m, now) || r.Armed || r.State.CancelledBy != "" || r.State.Status != "launching" {
@@ -461,7 +461,7 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 		err = r.save(tx, now, c, r.Receipt.Launch(r.Attempt))
 		return gpu.Confirm{Token: r.Token, Version: r.Version}, err
 	case "report":
-		return nil, r.report(tx, p, c, now)
+		return nil, r.report(tx, p, c, now, g.DispatchEnabled)
 	}
 	return nil, deny
 }
@@ -516,7 +516,7 @@ func (r GPURecord) eligible(p gpu.Policy, now time.Time) bool {
 	return true
 }
 
-func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.Time) (any, error) {
+func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.Time, enabled bool) (any, error) {
 	s := operation.TickGPU(r.State, now)
 	if s.Status == "exhausted" && s.Reason == "exhausted" {
 		s.Reason = "deadline_reached"
@@ -553,13 +553,21 @@ func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.T
 	}
 	action := "observe"
 	if s.Outstanding {
-		if s.Status == "stopping" || p.Eligible(r.Receipt, now.Unix()) != nil || r.Review != nil &&
+		if !enabled || s.Status == "stopping" || p.Eligible(r.Receipt, now.Unix()) != nil || r.Review != nil &&
 			(r.Attempt.Restore == nil || p.VerifyReview(r.Receipt, *r.Review, *r.Attempt.Restore, r.Previous, seconds(s.Used), now.Unix()) != nil) {
 			action = "stop"
 		}
 	} else {
 		if s.Status != "queued" {
 			return nil, nil
+		}
+		if !enabled {
+			// No unresolved provider attempt remains. Release only this
+			// waiting slot, including a slot held across a replacement.
+			r.State.Slot = false
+			r.State.Status = "paused"
+			r.State.Reason = "dispatch_disabled"
+			return nil, r.save(tx, now, c, r.State.Reason)
 		}
 		if !r.eligible(p, now) {
 			if r.Review != nil {
@@ -638,7 +646,7 @@ func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.T
 	return claim, r.save(tx, now, c, claim)
 }
 
-func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.Time) error {
+func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.Time, enabled bool) error {
 	m := *c.Input.(*gpu.Report)
 	hash := gpu.Hash(m)
 	if hash == r.LastReport && r.Claimant == c.Actor {
@@ -695,7 +703,7 @@ func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.
 			if m.CapacityLoss && !m.CapacityFailure(r.Receipt.Plan) {
 				return operation.ErrConflict("invalid_capacity_evidence")
 			}
-			verified := m.Verified && !m.Contradictory
+			verified := enabled && m.Verified && !m.Contradictory
 			if verified && m.Started > 0 && (m.Started > r.Attempt.Cutoff-r.Receipt.Plan.Binding.Margin-r.Receipt.Plan.Binding.Minimum || m.Stopped > r.Attempt.Cutoff) {
 				verified = false
 			}
@@ -732,7 +740,7 @@ func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.
 				Drained:      true,
 				Success:      m.State == "succeeded",
 				Verified:     verified,
-				CapacityLoss: m.CapacityLoss && m.State == "failed",
+				CapacityLoss: enabled && m.CapacityLoss && m.State == "failed",
 				Checkpoint:   cp,
 			}, now)
 			if err != nil {
