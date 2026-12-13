@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.3](https://github.com/Jaws-Platform/beacon/compare/v0.10.2...v0.10.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* **repo:** keep image declarations under .jaws and out of npm archives ([#45](https://github.com/Jaws-Platform/beacon/issues/45)) ([badaa66](https://github.com/Jaws-Platform/beacon/commit/badaa660d1be8b383c0f3501d883b5e3b9ca5cf3))
+
 ## [0.10.2](https://github.com/Jaws-Platform/beacon/compare/v0.10.1...v0.10.2) (2026-12-12)
 
 
