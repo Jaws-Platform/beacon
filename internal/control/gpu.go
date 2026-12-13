@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"reflect"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
@@ -15,9 +16,11 @@ import (
 // GPURecord is the mutable projection. The original admission, decisions,
 // launch requests, observations and history are inserted separately.
 type GPURecord struct {
+	Original                                             gpu.Enrollment
 	State                                                operation.GPUState
 	Receipt                                              gpu.Receipt
-	Version                                              int64
+	Version, Due, Stopped                                int64
+	Host, Claimant, ObservedPhase                        string
 	Attempt                                              gpu.Attempt
 	Checkpoint                                           *gpu.Checkpoint
 	Review                                               *gpu.Review
@@ -57,6 +60,8 @@ type GPU struct {
 	Root            []byte
 	Enrollment      func(string) (gpu.Enrollment, error)
 	Archive         GPUArchive
+	Journal         gpu.HistoryJournal
+	HistoryMismatch bool
 }
 
 type GPUCall struct {
@@ -94,6 +99,7 @@ func (r *GPURecord) save(tx GPUTransaction, now time.Time, c GPUCall, detail any
 			due = s.Deadline.Unix()
 		}
 	}
+	r.Due = due
 	r.Version++
 	e := gpu.Event{
 		Version:  r.Version,
@@ -120,6 +126,18 @@ func (r GPURecord) status(active []GPURecord, now int64) gpu.Status {
 	s := r.State
 	v := gpu.Status{Receipt: r.Receipt, Version: r.Version, Order: int64(s.QueueOrder), Used: seconds(s.Used), Reserved: seconds(s.Reserved), Remaining: max(0, seconds(s.Plan.Compute-s.Used)), Progress: r.Progress, Observed: r.Observed,
 		State: s.Status, Reason: s.Reason, Provider: s.ProviderID, CancelledBy: s.CancelledBy, Reviewer: s.Reviewer, Slot: s.Slot, Outstanding: s.Outstanding, Ordinal: s.Attempt, Checkpoint: r.Checkpoint, Proof: r.Proof, Model: r.Model}
+	v.Review = r.Review
+	v.NextCheck = r.Due
+	v.Cleanup = "released"
+	if s.Slot {
+		v.Cleanup = "reserved"
+	}
+	if s.Outstanding {
+		v.Cleanup = "pending"
+	}
+	if s.Plan.Market == "spot" && !s.Plan.Qualification {
+		v.AttemptsLeft = max(0, int64(1+s.Plan.Retries-s.Attempt))
+	}
 	if s.Status == "active" || s.Status == "launching" {
 		if r.Phase != "" {
 			v.State = r.Phase
@@ -129,7 +147,11 @@ func (r GPURecord) status(active []GPURecord, now int64) gpu.Status {
 		v.State = "interrupted"
 	}
 	if s.Outstanding && r.Started > 0 {
-		v.Provisional = max(0, now-r.Started)
+		end := now
+		if r.Stopped > 0 {
+			end = r.Stopped
+		}
+		v.Provisional = max(0, end-r.Started)
 	}
 	if s.Plan.Market == "spot" && !s.Plan.Qualification {
 		v.RetriesUsed = max(0, s.Attempt-1)
@@ -146,6 +168,15 @@ func (r GPURecord) status(active []GPURecord, now int64) gpu.Status {
 }
 
 func (g GPU) Do(ctx context.Context, c GPUCall) (any, error) {
+	if g.HistoryMismatch {
+		switch c.Action {
+		case "lookup", "status", "events", "submit": // only exact prior admissions can replay
+		case "claim":
+			return nil, nil
+		default:
+			return nil, operation.ErrForbidden("gpu_history_mismatch")
+		}
+	}
 	if c.Actor == "" || !gpu.Label.MatchString(c.Project) {
 		return nil, operation.ErrForbidden("gpu_access_denied")
 	}
@@ -292,9 +323,20 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 			return nil, err
 		}
 		state.Reason = "waiting_for_project_slot"
+		active, err := tx.Active()
+		if err != nil {
+			return nil, err
+		}
+		position := 1
+		for _, other := range active {
+			if other.State.Status == "queued" && !other.State.Slot && other.eligible(p, now) {
+				position++
+			}
+		}
 		r := GPURecord{
-			State:   state,
-			Receipt: gpu.Receipt{ID: identifier(), Submitter: c.Actor, Request: s.Request, Digest: d.Plan, Accepted: now.Unix(), Deadline: state.Deadline.Unix(), Order: order, Plan: v, Grant: a.Grant},
+			Original: e,
+			State:    state,
+			Receipt:  gpu.Receipt{QueuePosition: position, SlotLimit: p.Slots, ID: identifier(), Submitter: c.Actor, Request: s.Request, Digest: d.Plan, Accepted: now.Unix(), Deadline: state.Deadline.Unix(), Order: order, Plan: v, Grant: a.Grant},
 		}
 		return r.Receipt, r.save(tx, now, c, r.Receipt)
 	}
@@ -331,7 +373,10 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 		}
 		return tx.History(c.ID, c.After)
 	case "result":
-		if !person.Download || r.State.Status != "completed" || r.Model == nil {
+		// Check admission against its original signed policy. Read authority
+		// always comes from the current project directory, even years later.
+		if !person.Download || r.State.Status != "completed" || r.Model == nil || r.Original.Verify(g.Root) != nil ||
+			r.Original.Policy.Eligible(r.Receipt, r.Receipt.Accepted) != nil || r.Receipt.ID != c.ID || r.Receipt.Plan.Binding.Project != c.Project {
 			return nil, deny
 		}
 		parent := ""
@@ -340,11 +385,19 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 		}
 		return gpu.Result{Receipt: r.Receipt, Ordinal: r.State.Attempt, Manifest: *r.Model, Parts: r.Parts, Parent: parent}, nil
 	case "cancel":
+		if !person.Human && !person.Owner && !slices.Contains(person.Jobs, r.State.Plan.Job) {
+			return nil, deny
+		}
 		state, err := operation.CancelGPU(r.State, caller, now)
 		if err != nil {
 			return nil, err
 		}
 		if state != r.State {
+			// Revoke startup before releasing the project lock, independently of
+			// outbox delivery. If the transaction aborts the workload stays fenced.
+			if err = gpu.Preserve(g.Journal, gpu.CancelKey(r.Receipt.ID), []byte(r.Receipt.ID)); err != nil {
+				return nil, operation.ErrUnavailable("cancellation_fence_unavailable")
+			}
 			r.State = state
 			r.Token = ""
 			if err = r.save(tx, now, c, caller); err != nil {
@@ -360,8 +413,9 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 		if !caller.RecoveryReviewer || v.Actor != c.Actor {
 			return nil, deny
 		}
-		if r.Review != nil && reflect.DeepEqual(v, *r.Review) {
-			return r.status(nil, now.Unix()), nil
+		if r.Review != nil && r.State.Status == "queued" && now.Before(r.State.Deadline) && reflect.DeepEqual(v, *r.Review) && r.eligible(p, now) {
+			active, err := tx.Active()
+			return r.status(active, now.Unix()), err
 		}
 		if v.Version != r.Version || r.Checkpoint == nil || p.Eligible(r.Receipt, now.Unix()) != nil ||
 			p.VerifyReview(r.Receipt, v, *r.Checkpoint, r.State.ProviderID, seconds(r.State.Used), now.Unix()) != nil {
@@ -380,8 +434,11 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 			return nil, err
 		}
 		r.Review = &v
-		err = r.save(tx, now, c, v)
-		return r.status(nil, now.Unix()), err
+		if err = r.save(tx, now, c, v); err != nil {
+			return nil, err
+		}
+		active, err := tx.Active()
+		return r.status(active, now.Unix()), err
 	}
 	if !person.Worker {
 		return nil, deny
@@ -394,7 +451,7 @@ func (g GPU) perform(tx GPUTransaction, c GPUCall, now time.Time, e gpu.Enrollme
 		return r.claim(tx, p, c, now)
 	case "confirm":
 		m := *c.Input.(*gpu.Confirm)
-		if !g.DispatchEnabled || !r.matches(m, now) || r.Armed || r.State.CancelledBy != "" || r.State.Status != "launching" {
+		if r.Claimant != c.Actor || !g.DispatchEnabled || !r.matches(m, now) || r.Armed || r.State.CancelledBy != "" || r.State.Status != "launching" {
 			return nil, operation.ErrConflict("stale_launch")
 		}
 		if _, err = p.Start(r.Receipt, r.Attempt, now.Unix()); err != nil {
@@ -496,7 +553,8 @@ func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.T
 	}
 	action := "observe"
 	if s.Outstanding {
-		if s.Status == "stopping" || p.Eligible(r.Receipt, now.Unix()) != nil {
+		if s.Status == "stopping" || p.Eligible(r.Receipt, now.Unix()) != nil || r.Review != nil &&
+			(r.Attempt.Restore == nil || p.VerifyReview(r.Receipt, *r.Review, *r.Attempt.Restore, r.Previous, seconds(s.Used), now.Unix()) != nil) {
 			action = "stop"
 		}
 	} else {
@@ -516,6 +574,12 @@ func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.T
 			r.State.Slot = false
 			return nil, r.save(tx, now, c, r.State.Reason)
 		}
+		if limit, _ := operation.BoundGPU(s.Plan.Compute-s.Used, s.Deadline, r.checks(), now); limit == 0 {
+			r.State.Status = "paused"
+			r.State.Reason = "insufficient_window"
+			r.State.Slot = false
+			return nil, r.save(tx, now, c, r.State.Reason)
+		}
 		if !s.Slot {
 			active, err := tx.Active()
 			if err != nil {
@@ -526,7 +590,8 @@ func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.T
 			for _, item := range active {
 				states = append(states, item.State)
 				if !item.State.Slot && item.State.Status == "queued" {
-					allowed[item.State.Plan.RequestID] = item.eligible(p, now)
+					limit, _ := operation.BoundGPU(item.State.Plan.Compute-item.State.Used, item.State.Deadline, item.checks(), now)
+					allowed[item.State.Plan.RequestID] = item.eligible(p, now) && limit > 0
 				}
 			}
 			winner := operation.NextGPU(c.Project, states, p.Slots, now, func(v operation.GPUState) bool { return allowed[v.Plan.RequestID] })
@@ -561,9 +626,13 @@ func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.T
 		r.Phase = "launching"
 		r.Progress = 0
 		r.Started = 0
+		r.Host = ""
+		r.ObservedPhase = ""
+		r.Stopped = 0
 		action = "send"
 	}
 	r.Lease = now.Unix() + 30
+	r.Claimant = c.Actor
 	r.Token = identifier()
 	claim := gpu.Claim{Receipt: r.Receipt, Action: action, Provider: r.State.ProviderID, Token: r.Token, Version: r.Version + 1, Lease: r.Lease, Attempt: r.Attempt}
 	return claim, r.save(tx, now, c, claim)
@@ -572,11 +641,11 @@ func (r *GPURecord) claim(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.T
 func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.Time) error {
 	m := *c.Input.(*gpu.Report)
 	hash := gpu.Hash(m)
-	if hash == r.LastReport {
+	if hash == r.LastReport && r.Claimant == c.Actor {
 		return nil
 	}
 	s := r.State
-	if !r.Armed || !r.matches(m.Confirm, now) || !s.Outstanding || s.Attempt != m.Ordinal || m.Started < 0 || m.Stopped < 0 || m.Progress < 0 {
+	if r.Claimant != c.Actor || !r.Armed || !r.matches(m.Confirm, now) || !s.Outstanding || s.Attempt != m.Ordinal || m.Started < 0 || m.Stopped < 0 || m.Progress < 0 {
 		return operation.ErrConflict("stale_gpu_report")
 	}
 	if m.State == "uncertain" {
@@ -587,16 +656,24 @@ func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.
 		if err != nil {
 			return err
 		}
-		if m.Provider == r.Previous || m.Started > now.Unix() || m.Started != 0 && m.Started < r.Attempt.Created || r.Started != 0 && m.Started != r.Started {
+		if m.Provider == r.Previous || r.Host != "" && m.Host != r.Host || r.Stopped != 0 && m.Stopped != r.Stopped ||
+			m.Stopped > 0 && (m.Stopped < m.Started || m.Stopped > now.Unix()) || m.Started > now.Unix() || m.Started != 0 && m.Started < r.Attempt.Created || r.Started != 0 && m.Started != r.Started {
 			return operation.ErrConflict("invalid_observation")
 		}
+		if m.Host != "" {
+			r.Host = m.Host
+		}
+		r.Stopped = m.Stopped
 		r.Started = m.Started
 		r.Progress = max(r.Progress, m.Progress)
 		switch m.State {
 		case "queued", "starting", "running", "verifying", "draining":
-			if m.State == "running" && m.Started == 0 || r.Phase == "running" && (m.State == "queued" || m.State == "starting") {
+			rank := map[string]int{"queued": 1, "starting": 2, "running": 3, "verifying": 4, "draining": 4}
+			if m.State == "running" && (m.Started == 0 || m.Host == "") || rank[m.State] < rank[r.ObservedPhase] ||
+				(m.State == "queued" || m.State == "starting") && m.Started != 0 {
 				return operation.ErrConflict("regressed_progress")
 			}
+			r.ObservedPhase = m.State
 			r.Phase = m.State
 			if m.State == "queued" && s.Plan.Market == "spot" {
 				s.Reason = "waiting_for_spot"
@@ -604,7 +681,7 @@ func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.
 				s.Reason = ""
 			}
 		case "failed", "succeeded", "stopped":
-			if !m.Drained || m.Host == "" && m.Started > 0 || m.Stopped < m.Started || m.Stopped > now.Unix() ||
+			if !m.Drained || !m.WriterFenced || (m.Started == 0) != m.NeverStarted || m.Host == "" && m.Started > 0 || m.Stopped < m.Started || m.Stopped > now.Unix() ||
 				m.Stopped < r.Attempt.Created || m.State == "succeeded" && m.Started == 0 {
 				return operation.ErrConflict("missing_shutdown")
 			}
@@ -615,10 +692,18 @@ func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.
 			if used > 1<<31 {
 				return operation.ErrConflict("invalid_usage")
 			}
-			verified := m.Verified
+			if m.CapacityLoss && !m.CapacityFailure(r.Receipt.Plan) {
+				return operation.ErrConflict("invalid_capacity_evidence")
+			}
+			verified := m.Verified && !m.Contradictory
+			if verified && m.Started > 0 && (m.Started > r.Attempt.Cutoff-r.Receipt.Plan.Binding.Margin-r.Receipt.Plan.Binding.Minimum || m.Stopped > r.Attempt.Cutoff) {
+				verified = false
+			}
 			cp := ""
 			if x := m.Checkpoint; x != nil {
-				if x.Ordinal < 1 || x.Ordinal > s.Attempt || x.Step <= 0 || !x.Manifest.Valid(r.Receipt.CheckpointPrefix(x.Ordinal)) {
+				if x.Ordinal < 1 || x.Ordinal > s.Attempt || x.Ordinal != s.Attempt && (r.Attempt.Restore == nil || *x != *r.Attempt.Restore) || x.Step <= 0 ||
+					x.Manifest.Role != "checkpoint" || x.Manifest.Key != r.Receipt.CheckpointPrefix(x.Ordinal)+strconv.FormatInt(x.Step, 10)+"/manifest.json" ||
+					!x.Manifest.Valid(r.Receipt.CheckpointPrefix(x.Ordinal)) {
 					return operation.ErrConflict("invalid_checkpoint")
 				}
 				cp = x.Manifest.SHA256
@@ -632,11 +717,13 @@ func (r *GPURecord) report(tx GPUTransaction, p gpu.Policy, c GPUCall, now time.
 					verified = verified && m.Reference != "" && m.Checkpoint != nil && m.Checkpoint.Step+1 == p.Binding.Trainer.Next
 				} else {
 					v := m.Proof
-					verified = verified && p.VerifyPass(v, now.Unix()) == nil && v.Operation == r.Receipt.ID && v.HostA == r.HostA && v.HostB == m.Host && v.Reference == r.Reference && r.Checkpoint != nil && v.Checkpoint == r.Checkpoint.Manifest
+					verified = verified && p.VerifyPass(v, now.Unix()) == nil && v.Operation == r.Receipt.ID && v.HostA == r.HostA && v.HostB == m.Host &&
+						v.ProviderA == r.Previous && v.ProviderB == m.Provider && v.Completed >= m.Stopped &&
+						v.Reference == r.Reference && r.Checkpoint != nil && v.Checkpoint == r.Checkpoint.Manifest
 				}
 			} else if m.State == "succeeded" {
 				prefix := r.Receipt.OutputPrefix(s.Attempt)
-				verified = verified && m.Model != nil && m.Model.Valid(prefix) && gpu.Inventory(m.Parts, r.Receipt.Plan.Binding.Trainer.Results, prefix) == nil
+				verified = verified && m.Model != nil && m.Model.Valid(prefix) && m.Model.Role == "model-manifest" && m.Model.Key == prefix+"manifest.json" && gpu.Inventory(m.Parts, r.Receipt.Plan.Binding.Trainer.Results, prefix) == nil
 			}
 			s, err = operation.SettleGPU(s, operation.GPUResult{
 				Attempt:      m.Ordinal,

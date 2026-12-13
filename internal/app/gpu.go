@@ -24,7 +24,7 @@ type GPUController struct {
 
 func OpenGPU(ctx context.Context, url string, bootstrap bool, options httpapi.GPUOptions, wake func(context.Context, scheduler.Wake) error, log *slog.Logger) (*GPUController, error) {
 	service := options.Service
-	if service.Now == nil || service.Archive == nil || service.Enrollment == nil || len(service.Root) != 32 ||
+	if service.Journal == nil || service.Now == nil || service.Archive == nil || service.Enrollment == nil || len(service.Root) != 32 ||
 		options.Authenticate == nil || options.Open == nil || wake == nil || log == nil {
 		return nil, errors.New("incomplete managed GPU installation")
 	}
@@ -41,8 +41,19 @@ func OpenGPU(ctx context.Context, url string, bootstrap bool, options httpapi.GP
 		db.Close()
 		return nil, err
 	}
+	current, err := store.CheckGPUHistory(ctx, service.Journal)
+	if err != nil {
+		release()
+		db.Close()
+		return nil, err
+	}
+	options.Service.HistoryMismatch = !current
+	options.Service.DispatchEnabled = service.DispatchEnabled && current
 	options.Service.Store = store
 	job := scheduler.Job{Name: "gpu", Send: wake, Due: func(ctx context.Context) ([]scheduler.Wake, error) {
+		if !current {
+			return nil, nil
+		}
 		return store.DueGPU(ctx, service.Now(), service.Archive)
 	}}
 	return &GPUController{

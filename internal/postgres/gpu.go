@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/Jaws-Platform/beacon/internal/control"
@@ -231,4 +233,57 @@ func (s *GPUStore) DueGPU(ctx context.Context, now time.Time, archive control.GP
 		}
 	}
 	return wakes, nil
+}
+
+// CheckGPUHistory runs under exclusive installation ownership, before the
+// scheduler or API can write. Check both directions. An unflushed outbox
+// record may be absent, but a delivered event must match byte for byte.
+func (s *GPUStore) CheckGPUHistory(ctx context.Context, journal gpu.HistoryJournal) (bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT h.id::text,h.version,h.evidence,o.id IS NOT NULL,c.version
+		FROM beacon_gpu.history h LEFT JOIN beacon_gpu.outbox o USING(id,version)
+		LEFT JOIN beacon_gpu.current c ON c.id=h.id ORDER BY h.id,h.version`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var last string
+	var n, current, expected int64
+	for rows.Next() {
+		var id string
+		var version, head int64
+		var pending bool
+		var raw []byte
+		if err = rows.Scan(&id, &version, &raw, &pending, &head); err != nil {
+			return false, err
+		}
+		if id != last {
+			if current != expected {
+				return false, nil
+			}
+			last, current, expected = id, 0, head
+		}
+		current++
+		if version != current {
+			return false, nil
+		}
+		existing, err := journal.Read(gpu.ArchiveKey(id, version))
+		if errors.Is(err, fs.ErrNotExist) {
+			if pending {
+				continue
+			}
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(raw, existing) {
+			return false, nil
+		}
+		n++
+	}
+	if err = rows.Err(); err != nil {
+		return false, err
+	}
+	total, err := journal.ArchiveCount()
+	return current == expected && total == n, err
 }
