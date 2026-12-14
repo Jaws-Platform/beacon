@@ -1,0 +1,2205 @@
+{
+  "components": {
+    "schemas": {
+      "Access": {
+        "additionalProperties": false,
+        "properties": {
+          "Groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "Users": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "Users",
+          "Groups"
+        ],
+        "type": "object"
+      },
+      "Approval": {
+        "additionalProperties": false,
+        "properties": {
+          "Grant": {
+            "$ref": "#/components/schemas/Grant"
+          },
+          "Submission": {
+            "$ref": "#/components/schemas/Submission"
+          }
+        },
+        "required": [
+          "Submission",
+          "Grant"
+        ],
+        "type": "object"
+      },
+      "Attempt": {
+        "additionalProperties": false,
+        "properties": {
+          "Created": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Cutoff": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "HostA": {
+            "type": "string"
+          },
+          "Ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Predecessor": {
+            "type": "string"
+          },
+          "Reference": {
+            "type": "string"
+          },
+          "Reserved": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Restore": {
+            "$ref": "#/components/schemas/Checkpoint"
+          },
+          "Review": {
+            "$ref": "#/components/schemas/Review"
+          },
+          "Timeout": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Used": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Predecessor",
+          "Ordinal",
+          "Reserved",
+          "Timeout",
+          "Cutoff",
+          "Created",
+          "Used",
+          "Restore",
+          "Review",
+          "HostA",
+          "Reference"
+        ],
+        "type": "object"
+      },
+      "Binding": {
+        "additionalProperties": false,
+        "properties": {
+          "Account": {
+            "type": "string"
+          },
+          "AccountID": {
+            "type": "string"
+          },
+          "Assigned": {
+            "type": "string"
+          },
+          "Bucket": {
+            "type": "string"
+          },
+          "Checkpoints": {
+            "type": "string"
+          },
+          "Commit": {
+            "type": "string"
+          },
+          "Environment": {
+            "type": "string"
+          },
+          "Issuer": {
+            "type": "string"
+          },
+          "Margin": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Minimum": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Optional": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "Output": {
+            "type": "string"
+          },
+          "Policy": {
+            "type": "string"
+          },
+          "Project": {
+            "type": "string"
+          },
+          "ProjectRevision": {
+            "type": "string"
+          },
+          "Qualify": {
+            "type": "string"
+          },
+          "Region": {
+            "type": "string"
+          },
+          "Repository": {
+            "type": "string"
+          },
+          "Scratch": {
+            "type": "string"
+          },
+          "Train": {
+            "type": "string"
+          },
+          "Trainer": {
+            "$ref": "#/components/schemas/Trainer"
+          },
+          "Window": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Optional",
+          "Project",
+          "Repository",
+          "Policy",
+          "ProjectRevision",
+          "Commit",
+          "Region",
+          "Account",
+          "AccountID",
+          "Environment",
+          "Train",
+          "Qualify",
+          "Assigned",
+          "Issuer",
+          "Output",
+          "Checkpoints",
+          "Scratch",
+          "Bucket",
+          "Window",
+          "Margin",
+          "Minimum",
+          "Trainer"
+        ],
+        "type": "object"
+      },
+      "Checkpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "Manifest": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "Ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Step": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Manifest",
+          "Ordinal",
+          "Step"
+        ],
+        "type": "object"
+      },
+      "Claim": {
+        "additionalProperties": false,
+        "properties": {
+          "Action": {
+            "type": "string"
+          },
+          "Attempt": {
+            "$ref": "#/components/schemas/Attempt"
+          },
+          "Lease": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Provider": {
+            "type": "string"
+          },
+          "Receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          },
+          "Token": {
+            "type": "string"
+          },
+          "Version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Receipt",
+          "Action",
+          "Provider",
+          "Token",
+          "Version",
+          "Lease",
+          "Attempt"
+        ],
+        "type": "object"
+      },
+      "Confirm": {
+        "additionalProperties": false,
+        "properties": {
+          "Token": {
+            "type": "string"
+          },
+          "Version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Version",
+          "Token"
+        ],
+        "type": "object"
+      },
+      "Context": {
+        "additionalProperties": false,
+        "properties": {
+          "Enrollment": {
+            "$ref": "#/components/schemas/Enrollment"
+          },
+          "Now": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Occupied": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Proof": {
+            "$ref": "#/components/schemas/Pass"
+          }
+        },
+        "required": [
+          "Now",
+          "Enrollment",
+          "Proof",
+          "Occupied"
+        ],
+        "type": "object"
+      },
+      "Decision": {
+        "additionalProperties": false,
+        "properties": {
+          "Actor": {
+            "type": "string"
+          },
+          "Approved": {
+            "type": "boolean"
+          },
+          "At": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Before": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ID": {
+            "type": "string"
+          },
+          "Job": {
+            "type": "string"
+          },
+          "Plan": {
+            "type": "string"
+          },
+          "Project": {
+            "type": "string"
+          },
+          "Request": {
+            "type": "string"
+          },
+          "Signature": {
+            "contentEncoding": "base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "Project",
+          "Job",
+          "Request",
+          "Plan",
+          "Actor",
+          "ID",
+          "Approved",
+          "At",
+          "Before",
+          "Signature"
+        ],
+        "type": "object"
+      },
+      "Enrollment": {
+        "additionalProperties": false,
+        "properties": {
+          "Policy": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "Signature": {
+            "contentEncoding": "base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "Policy",
+          "Signature"
+        ],
+        "type": "object"
+      },
+      "Event": {
+        "additionalProperties": false,
+        "properties": {
+          "Action": {
+            "type": "string"
+          },
+          "Actor": {
+            "type": "string"
+          },
+          "At": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Provider": {
+            "type": "string"
+          },
+          "Reason": {
+            "type": "string"
+          },
+          "Reserved": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "State": {
+            "type": "string"
+          },
+          "Used": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Version",
+          "At",
+          "Used",
+          "Reserved",
+          "Ordinal",
+          "Actor",
+          "Action",
+          "State",
+          "Reason",
+          "Provider"
+        ],
+        "type": "object"
+      },
+      "Field": {
+        "additionalProperties": false,
+        "properties": {
+          "maximum": {
+            "format": "double",
+            "type": "number"
+          },
+          "minimum": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "minimum",
+          "maximum"
+        ],
+        "type": "object"
+      },
+      "GPU": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "Grant": {
+        "additionalProperties": false,
+        "properties": {
+          "Amount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "Signature": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "Until": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Decision",
+          "Until",
+          "Amount",
+          "Signature"
+        ],
+        "type": "object"
+      },
+      "Object": {
+        "additionalProperties": false,
+        "properties": {
+          "Bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Key": {
+            "type": "string"
+          },
+          "Role": {
+            "type": "string"
+          },
+          "SHA256": {
+            "type": "string"
+          },
+          "Version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "Role",
+          "Key",
+          "Version",
+          "SHA256",
+          "Bytes"
+        ],
+        "type": "object"
+      },
+      "Pass": {
+        "additionalProperties": false,
+        "properties": {
+          "Checkpoint": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "Completed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Evidence": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "HostA": {
+            "type": "string"
+          },
+          "HostB": {
+            "type": "string"
+          },
+          "Negative": {
+            "type": "boolean"
+          },
+          "Next": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Operation": {
+            "type": "string"
+          },
+          "Passed": {
+            "type": "boolean"
+          },
+          "ProviderA": {
+            "type": "string"
+          },
+          "ProviderB": {
+            "type": "string"
+          },
+          "Reference": {
+            "type": "string"
+          },
+          "Restored": {
+            "type": "string"
+          },
+          "Scope": {
+            "type": "string"
+          },
+          "Signature": {
+            "contentEncoding": "base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ProviderA",
+          "ProviderB",
+          "Operation",
+          "Scope",
+          "HostA",
+          "HostB",
+          "Reference",
+          "Restored",
+          "Evidence",
+          "Checkpoint",
+          "Next",
+          "Completed",
+          "Negative",
+          "Passed",
+          "Signature"
+        ],
+        "type": "object"
+      },
+      "Plan": {
+        "additionalProperties": false,
+        "properties": {
+          "Binding": {
+            "$ref": "#/components/schemas/Binding"
+          },
+          "Choice": {
+            "$ref": "#/components/schemas/Selection"
+          },
+          "Compute": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Config": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "Dataset": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "EffectiveHash": {
+            "type": "string"
+          },
+          "Estimate": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Exposure": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "FileHash": {
+            "type": "string"
+          },
+          "Kind": {
+            "type": "string"
+          },
+          "Manifest": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "Price": {
+            "$ref": "#/components/schemas/Price"
+          },
+          "Profile": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "Proof": {
+            "$ref": "#/components/schemas/Pass"
+          },
+          "Retries": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Wall": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Kind",
+          "Binding",
+          "Choice",
+          "Profile",
+          "Price",
+          "Wall",
+          "Compute",
+          "Retries",
+          "Estimate",
+          "Exposure",
+          "FileHash",
+          "EffectiveHash",
+          "Config",
+          "Dataset",
+          "Manifest",
+          "Proof"
+        ],
+        "type": "object"
+      },
+      "Policy": {
+        "additionalProperties": false,
+        "properties": {
+          "Approvers": {
+            "$ref": "#/components/schemas/Access"
+          },
+          "Binding": {
+            "$ref": "#/components/schemas/Binding"
+          },
+          "Dataset": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "Files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "Manifest": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "People": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Principal"
+            },
+            "type": "object"
+          },
+          "Prices": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Price"
+            },
+            "type": "object"
+          },
+          "Profiles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Profile"
+            },
+            "type": "object"
+          },
+          "ProofKey": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "Reviewers": {
+            "$ref": "#/components/schemas/Access"
+          },
+          "Revoked": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "Slots": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "SpendKey": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "TestProfile": {
+            "$ref": "#/components/schemas/Profile"
+          }
+        },
+        "required": [
+          "Binding",
+          "TestProfile",
+          "Profiles",
+          "Prices",
+          "Files",
+          "Dataset",
+          "Manifest",
+          "Slots",
+          "Approvers",
+          "Reviewers",
+          "People",
+          "SpendKey",
+          "ProofKey",
+          "Revoked"
+        ],
+        "type": "object"
+      },
+      "Price": {
+        "additionalProperties": false,
+        "properties": {
+          "Allowance": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "At": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Conservative": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Currency": {
+            "type": "string"
+          },
+          "Drain": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Exclusions": {
+            "type": "string"
+          },
+          "Hosts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Hourly": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Source": {
+            "type": "string"
+          },
+          "Until": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Source",
+          "Currency",
+          "Exclusions",
+          "At",
+          "Until",
+          "Hourly",
+          "Conservative",
+          "Drain",
+          "Hosts",
+          "Allowance"
+        ],
+        "type": "object"
+      },
+      "Principal": {
+        "additionalProperties": false,
+        "properties": {
+          "Download": {
+            "type": "boolean"
+          },
+          "Groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "Human": {
+            "type": "boolean"
+          },
+          "Jobs": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "Key": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "Owner": {
+            "type": "boolean"
+          },
+          "Read": {
+            "type": "boolean"
+          },
+          "Worker": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "Human",
+          "Key",
+          "Groups",
+          "Jobs",
+          "Read",
+          "Download",
+          "Worker",
+          "Owner"
+        ],
+        "type": "object"
+      },
+      "Profile": {
+        "additionalProperties": false,
+        "properties": {
+          "CPU": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Compute": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Definition": {
+            "type": "string"
+          },
+          "DiskGiB": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Environments": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "GPUs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Image": {
+            "type": "string"
+          },
+          "Instance": {
+            "type": "string"
+          },
+          "Market": {
+            "type": "string"
+          },
+          "MemoryMiB": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Name": {
+            "type": "string"
+          },
+          "NativeAttempts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Queue": {
+            "type": "string"
+          },
+          "Retries": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "Revision": {
+            "type": "string"
+          },
+          "Role": {
+            "type": "string"
+          },
+          "Runtime": {
+            "type": "string"
+          },
+          "Wall": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Name",
+          "Revision",
+          "Market",
+          "Instance",
+          "Queue",
+          "Definition",
+          "Role",
+          "Runtime",
+          "Image",
+          "Environments",
+          "GPUs",
+          "CPU",
+          "MemoryMiB",
+          "DiskGiB",
+          "NativeAttempts",
+          "Wall",
+          "Compute",
+          "Retries"
+        ],
+        "type": "object"
+      },
+      "Receipt": {
+        "additionalProperties": false,
+        "properties": {
+          "Accepted": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Deadline": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Digest": {
+            "type": "string"
+          },
+          "Grant": {
+            "$ref": "#/components/schemas/Grant"
+          },
+          "ID": {
+            "type": "string"
+          },
+          "Order": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "QueuePosition": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Request": {
+            "type": "string"
+          },
+          "SlotLimit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Submitter": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "QueuePosition",
+          "SlotLimit",
+          "ID",
+          "Submitter",
+          "Request",
+          "Digest",
+          "Accepted",
+          "Deadline",
+          "Order",
+          "Plan",
+          "Grant"
+        ],
+        "type": "object"
+      },
+      "Report": {
+        "additionalProperties": false,
+        "properties": {
+          "CapacityLoss": {
+            "type": "boolean"
+          },
+          "Checkpoint": {
+            "$ref": "#/components/schemas/Checkpoint"
+          },
+          "Contradictory": {
+            "type": "boolean"
+          },
+          "Drained": {
+            "type": "boolean"
+          },
+          "Failure": {
+            "type": "string"
+          },
+          "FirstStep": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Host": {
+            "type": "string"
+          },
+          "LossAt": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "LossHost": {
+            "type": "string"
+          },
+          "Model": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "NeverStarted": {
+            "type": "boolean"
+          },
+          "Ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Parts": {
+            "items": {
+              "$ref": "#/components/schemas/Object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "Progress": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Proof": {
+            "$ref": "#/components/schemas/Pass"
+          },
+          "Provider": {
+            "type": "string"
+          },
+          "Reference": {
+            "type": "string"
+          },
+          "Restored": {
+            "type": "string"
+          },
+          "Started": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "State": {
+            "type": "string"
+          },
+          "Stopped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Token": {
+            "type": "string"
+          },
+          "Verified": {
+            "type": "boolean"
+          },
+          "Version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "WriterFenced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "LossHost",
+          "LossAt",
+          "Contradictory",
+          "WriterFenced",
+          "NeverStarted",
+          "Ordinal",
+          "Provider",
+          "State",
+          "Host",
+          "Reference",
+          "Failure",
+          "Restored",
+          "Started",
+          "Stopped",
+          "FirstStep",
+          "Progress",
+          "Drained",
+          "CapacityLoss",
+          "Verified",
+          "Checkpoint",
+          "Proof",
+          "Model",
+          "Parts",
+          "Version",
+          "Token"
+        ],
+        "type": "object"
+      },
+      "Result": {
+        "additionalProperties": false,
+        "properties": {
+          "Manifest": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "Ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Parent": {
+            "type": "string"
+          },
+          "Parts": {
+            "items": {
+              "$ref": "#/components/schemas/Object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "Receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "Receipt",
+          "Ordinal",
+          "Manifest",
+          "Parts",
+          "Parent"
+        ],
+        "type": "object"
+      },
+      "Review": {
+        "additionalProperties": false,
+        "properties": {
+          "Actor": {
+            "type": "string"
+          },
+          "At": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Checkpoint": {
+            "$ref": "#/components/schemas/Checkpoint"
+          },
+          "Config": {
+            "type": "string"
+          },
+          "Deadline": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Next": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Operation": {
+            "type": "string"
+          },
+          "Plan": {
+            "type": "string"
+          },
+          "Project": {
+            "type": "string"
+          },
+          "Provider": {
+            "type": "string"
+          },
+          "Remaining": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Signature": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "Version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Actor",
+          "Project",
+          "Operation",
+          "Plan",
+          "Config",
+          "Provider",
+          "Version",
+          "At",
+          "Deadline",
+          "Remaining",
+          "Next",
+          "Checkpoint",
+          "Signature"
+        ],
+        "type": "object"
+      },
+      "Schema": {
+        "additionalProperties": false,
+        "properties": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "properties": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Field"
+            },
+            "type": "object"
+          },
+          "required": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "additionalProperties",
+          "required",
+          "properties"
+        ],
+        "type": "object"
+      },
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "Compute": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "Job": {
+            "type": "string"
+          },
+          "Path": {
+            "type": "string"
+          },
+          "Profile": {
+            "type": "string"
+          },
+          "Raw": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "Retries": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "Snapshot": {
+            "type": "string"
+          },
+          "Wall": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "Job",
+          "Profile",
+          "Snapshot",
+          "Path",
+          "Raw",
+          "Wall",
+          "Compute",
+          "Retries"
+        ],
+        "type": "object"
+      },
+      "Snapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "Audit": {
+            "type": "string"
+          },
+          "Dataset": {
+            "type": "string"
+          },
+          "ID": {
+            "type": "string"
+          },
+          "Members": {
+            "items": {
+              "$ref": "#/components/schemas/Object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "Producer": {
+            "type": "string"
+          },
+          "Rows": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Split": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ID",
+          "Dataset",
+          "Producer",
+          "Split",
+          "Rows",
+          "Audit",
+          "Members"
+        ],
+        "type": "object"
+      },
+      "Status": {
+        "additionalProperties": false,
+        "properties": {
+          "ActiveCost": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "AttemptsLeft": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "CancelledBy": {
+            "type": "string"
+          },
+          "Checkpoint": {
+            "$ref": "#/components/schemas/Checkpoint"
+          },
+          "Cleanup": {
+            "type": "string"
+          },
+          "Model": {
+            "$ref": "#/components/schemas/Object"
+          },
+          "NextCheck": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Observed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Occupied": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Order": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Outstanding": {
+            "type": "boolean"
+          },
+          "Position": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Progress": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Proof": {
+            "$ref": "#/components/schemas/Pass"
+          },
+          "Provider": {
+            "type": "string"
+          },
+          "Provisional": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Reason": {
+            "type": "string"
+          },
+          "Receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          },
+          "Remaining": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Reserved": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "RetriesUsed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Review": {
+            "$ref": "#/components/schemas/Review"
+          },
+          "Reviewer": {
+            "type": "string"
+          },
+          "Slot": {
+            "type": "boolean"
+          },
+          "State": {
+            "type": "string"
+          },
+          "Used": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "Review",
+          "AttemptsLeft",
+          "NextCheck",
+          "Cleanup",
+          "Receipt",
+          "Version",
+          "Order",
+          "Used",
+          "Reserved",
+          "Remaining",
+          "Progress",
+          "Observed",
+          "Provisional",
+          "ActiveCost",
+          "State",
+          "Reason",
+          "Provider",
+          "CancelledBy",
+          "Reviewer",
+          "Slot",
+          "Outstanding",
+          "Ordinal",
+          "RetriesUsed",
+          "Occupied",
+          "Position",
+          "Checkpoint",
+          "Proof",
+          "Model"
+        ],
+        "type": "object"
+      },
+      "Submission": {
+        "additionalProperties": false,
+        "properties": {
+          "Plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "Request": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "Request",
+          "Plan"
+        ],
+        "type": "object"
+      },
+      "Trainer": {
+        "additionalProperties": false,
+        "properties": {
+          "Build": {
+            "type": "string"
+          },
+          "Coverage": {
+            "$ref": "#/components/schemas/Schema"
+          },
+          "Entry": {
+            "type": "string"
+          },
+          "Executable": {
+            "type": "string"
+          },
+          "Fixture": {
+            "type": "string"
+          },
+          "FixtureDigest": {
+            "type": "string"
+          },
+          "Format": {
+            "type": "string"
+          },
+          "Image": {
+            "type": "string"
+          },
+          "Inputs": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "Locks": {
+            "type": "string"
+          },
+          "ModelFormat": {
+            "type": "string"
+          },
+          "Next": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "Results": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "Runtime": {
+            "type": "string"
+          },
+          "Schema": {
+            "$ref": "#/components/schemas/Schema"
+          },
+          "SchemaDigest": {
+            "type": "string"
+          },
+          "Source": {
+            "type": "string"
+          },
+          "State": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "Test": {
+            "type": "string"
+          },
+          "TestDigest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "Image",
+          "Source",
+          "Build",
+          "Locks",
+          "Entry",
+          "Executable",
+          "Test",
+          "TestDigest",
+          "Fixture",
+          "FixtureDigest",
+          "Runtime",
+          "Format",
+          "ModelFormat",
+          "SchemaDigest",
+          "Schema",
+          "Coverage",
+          "Inputs",
+          "State",
+          "Results",
+          "Next"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "identity": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "JAWS Beacon managed GPU (isolated listener)",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/projects/{project}/operations": {
+      "post": {
+        "operationId": "gpu-submit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.jaws.gpu.v1+json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "submitter"
+      }
+    },
+    "/v1/projects/{project}/operations/approval": {
+      "post": {
+        "operationId": "gpu-approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.jaws.gpu.v1+json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decision"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "approver"
+      }
+    },
+    "/v1/projects/{project}/operations/context": {
+      "get": {
+        "operationId": "gpu-context",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Context"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "reader"
+      }
+    },
+    "/v1/projects/{project}/operations/requests/by-key/{request}": {
+      "get": {
+        "operationId": "gpu-lookup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "reader"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}": {
+      "get": {
+        "operationId": "gpu-status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "reader"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/cancel": {
+      "post": {
+        "operationId": "gpu-cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.jaws.gpu.v1+json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "canceller"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/claim": {
+      "post": {
+        "operationId": "gpu-claim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.jaws.gpu.v1+json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Claim"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "204": {
+            "description": "No pending action or report accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "worker"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/confirm": {
+      "post": {
+        "operationId": "gpu-confirm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.jaws.gpu.v1+json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Confirm"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "worker"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/events": {
+      "get": {
+        "operationId": "gpu-events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "reader"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/report": {
+      "post": {
+        "operationId": "gpu-report",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.jaws.gpu.v1+json": {
+              "schema": {
+                "$ref": "#/components/schemas/Report"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No pending action or report accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "worker"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/result": {
+      "get": {
+        "operationId": "gpu-result",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "downloader"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/result/{index}": {
+      "get": {
+        "operationId": "gpu-part",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "downloader"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/resume": {
+      "post": {
+        "operationId": "gpu-resume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.jaws.gpu.v1+json": {
+              "schema": {
+                "$ref": "#/components/schemas/Review"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.jaws.gpu.v1+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "description": "Refused with a structured error"
+          }
+        },
+        "x-jaws-role": "reviewer"
+      }
+    }
+  },
+  "security": [
+    {
+      "identity": []
+    }
+  ]
+}

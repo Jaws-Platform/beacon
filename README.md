@@ -12,6 +12,8 @@ Beacon is the JAWS controller that wakes a project's release worker when a recor
 
 The controller is one Go executable in an image without a shell or interpreter. [Controller design](docs/architecture/controller-design.md) covers the source layout, runtime modes and tests. The v1 HTTP API is described by [openapi/private.json](openapi/private.json) and [openapi/local.json](openapi/local.json). [Replacing the Python controller](docs/operations/go-controller-cutover.md) covers cutover and rollback from v0.9.1.
 
+The [managed GPU operations guide](docs/managed-gpu.md) describes the separate API used for offline integration with [Core v0.36.0](https://github.com/Jaws-Platform/core/tree/v0.36.0). Run `beacon openapi gpu` to print its [specification](openapi/gpu.json). The installed listeners do not enable GPU operations.
+
 ## Legacy DynamoDB Core integration
 
 Core v0.7.0 supplies `RELEASE_TABLE` (the DynamoDB table name) and `PROJECT_WORKERS` (a JSON object mapping each enrolled project to its exact Lambda function ARN). The image targets Linux x86_64 and uses the AWS SDK's region and task credentials. The integration baseline is Core v0.7.0 with Contract v0.7.0. [Released installer](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/internal/provider/releasetooling/module/main.tf) · [Operator guide](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/examples/release-tooling/README.md) · [Contract](https://github.com/Jaws-Platform/contract/tree/b2583f6a847ec893ec0653bd69b5c94090e9cfca)

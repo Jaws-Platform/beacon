@@ -70,7 +70,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(stderr, "usage: beacon [healthcheck | openapi <local|private> | retry-id | storage claim | storage archive PATH WALFILE]")
+	fmt.Fprintln(stderr, "usage: beacon [healthcheck | openapi <local|private|gpu> | retry-id | storage claim | storage archive PATH WALFILE]")
 	return 2
 }
 
