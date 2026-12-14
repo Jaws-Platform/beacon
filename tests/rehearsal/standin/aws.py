@@ -57,6 +57,21 @@ def fault(name, once=False):
         return None
 
 
+class Hold:
+    """Stops the Worker at a chosen call of a chosen action, so that a test can
+    kill it there. The call is never answered, also after the hold ends."""
+
+    def __init__(self, log):
+        self.log, self.action = log, None
+
+    def __call__(self, call):
+        if self.action and fault(f"hold-{call}") == self.action:
+            self.log("held", call=call, action=self.action)
+            while fault(f"hold-{call}") is not None:
+                time.sleep(0.05)
+            raise Broken
+
+
 class Log:
     def __init__(self):
         self.lock = threading.Lock()
@@ -272,8 +287,8 @@ class Gateway:
         ("POST", "operations/ID/cancel"): "owner", ("POST", "operations/ID/retry"): "owner",
     }
 
-    def __init__(self, config, log, forward):
-        self.config, self.log, self.forward = config, log, forward
+    def __init__(self, config, log, forward, hold):
+        self.config, self.log, self.forward, self.hold = config, log, forward, hold
 
     def call(self, api, caller, method, path, body):
         principal = self.config["principals"].get(caller)
@@ -285,6 +300,8 @@ class Gateway:
         if principal is None or principal["role"] not in allowed or fault("gateway-down") is not None:
             status, text = (403, '{"message":"Forbidden"}') if fault("gateway-down") is None else (503, "")
         else:
+            if shape.endswith("/report"):
+                self.hold("report")
             identity = {"caller": principal["id"] + ":rehearsal"} | ({"vpceId": "vpce-rehearsal"} if api == self.PRIVATE else {})
             reply = self.forward({
                 "httpMethod": method, "path": path, "body": body, "isBase64Encoded": False, "queryStringParameters": None,
@@ -293,6 +310,7 @@ class Gateway:
             status, text = reply["statusCode"], reply["body"]
             if shape.endswith("/claim") and status == 200:
                 text = self.altered(text)
+                self.hold.action = json.loads(text)["action"]
         self.log("gateway", api=api, role=principal and principal["role"], method=method, path=path, status=status,
                  body=body if shape.endswith("/report") else None, reply=text if shape.endswith("/claim") else None)
         return status, text
@@ -313,7 +331,8 @@ class AWS:
         self.registry = Registry(config, self.sessions)
         self.commands = Commands(config, self.sessions, self.log, deliver)
         self.function = Function(config["worker_arn"], self.log)
-        self.gateway = Gateway(config, self.log, forward)
+        self.hold = Hold(self.log)
+        self.gateway = Gateway(config, self.log, forward, self.hold)
 
     def answer(self, host, method, path, headers, body):
         """Return status, content type and text for one HTTPS request."""
@@ -327,6 +346,7 @@ class AWS:
         if fault(f"throttle-{service}") is not None:
             raise Refused("ThrottlingException") if service != "lambda" else Refused("TooManyRequestsException", 429)
         if service == "sts":
+            self.hold("sts")
             return 200, "text/xml", self.sessions.sts(caller, dict(urllib.parse.parse_qsl(body)))
         if service == "lambda":
             arn = urllib.parse.unquote(path.split("/")[3])

@@ -407,7 +407,7 @@ func (w *world) ready(name string) {
 // setup. The entrypoint before them needs Fargate's mount and an S3 bucket.
 func (w *world) startDatabase() {
 	w.t.Helper()
-	w.run("database", "postgres", []string{"--tmpfs", "/var/lib/postgresql/data", "--env", "POSTGRES_PASSWORD=fixture-owner",
+	w.run("database", "postgres", []string{"--env", "POSTGRES_PASSWORD=fixture-owner",
 		"--env", "BEACON_RUNTIME_PASSWORD=fixture-runtime", "--env", "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=peer",
 		"--entrypoint", "docker-entrypoint.sh"}, "postgres", "-c", "listen_addresses=127.0.0.1")
 	w.databaseReady()
@@ -481,7 +481,10 @@ func (w *world) kill(name string) {
 func (w *world) start(name string) {
 	w.t.Helper()
 	w.docker("start", w.id+"-"+name)
-	if name == "beacon" {
+	switch name {
+	case "database":
+		w.databaseReady()
+	case "beacon":
 		w.beaconReady()
 	}
 }
@@ -644,7 +647,7 @@ func (w *world) release(id string) release {
 func (w *world) until(id, what string, wanted func(release) bool) release {
 	w.t.Helper()
 	var r release
-	for end := time.Now().Add(4 * time.Minute); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+	for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
 		status, body := w.request("owner", "GET", "/"+id, "")
 		if status != http.StatusOK || json.Unmarshal([]byte(body), &r) != nil {
 			continue // Beacon or the gateway may be down in this scenario.

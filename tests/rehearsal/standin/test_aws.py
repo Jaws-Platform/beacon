@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -93,6 +94,27 @@ class StandinTest(unittest.TestCase):
         again = function.queue[0]
         self.assertEqual((again[1]["id"], again[1]["tries"]), (first["id"], 1))
         self.assertAlmostEqual(again[0] - time.time(), 60, delta=2)
+
+    def test_a_held_call_is_never_answered(self):
+        hold = aws.WORLD / "faults" / "hold-report"
+        hold.write_text("deploy")
+        claim = ("private123", "AKIAWORKER", "POST", "/control/v1/projects/app/operations/12345678-1234-1234-1234-123456789abc/claim", "{}")
+        report = claim[:3] + (claim[3].replace("claim", "report"), "{}")
+        self.aws.gateway.call(*claim)
+        result = []
+        def call():
+            try:
+                result.append(self.aws.gateway.call(*report))
+            except aws.Broken:
+                result.append("broken")
+        waiting = threading.Thread(target=call)
+        waiting.start()
+        time.sleep(0.3)
+        self.assertEqual(result, [])
+        hold.unlink()
+        waiting.join(5)
+        self.assertEqual(result, ["broken"])
+        self.assertEqual(self.aws.gateway.call(*report)[0], 200)
 
     def test_the_public_api_names_its_callers(self):
         one = "/control/v1/projects/app/operations/12345678-1234-1234-1234-123456789abc"
