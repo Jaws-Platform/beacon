@@ -1,5 +1,16 @@
 package release
 
+import (
+	"time"
+
+	"github.com/Jaws-Platform/contract/pipeline"
+
+	"github.com/Jaws-Platform/beacon/internal/operation"
+)
+
+// InstructionSchema names the form of an instruction.
+const InstructionSchema = "jaws.step/1"
+
 // Actions a Worker can be told to take.
 const (
 	ActionPrepare = "prepare"
@@ -8,3 +19,63 @@ const (
 	ActionObserve = "observe"
 	ActionRestore = "restore"
 )
+
+var actions = map[Step]string{
+	Prepare: ActionPrepare, Deploy: ActionDeploy, RunCheck: ActionCheck, Healthy: ActionObserve, Restore: ActionRestore,
+}
+
+// Instruction is the one bounded action a Worker takes. Deploy and restore are
+// repeated until the host settles: the Worker looks first, and sends only what
+// the host has not begun or has stopped waiting for.
+type Instruction struct {
+	Schema           string             `json:"schema"`
+	Project          string             `json:"project"`
+	Deployment       string             `json:"deployment"`
+	OperationID      string             `json:"operation_id"`
+	ClaimVersion     int64              `json:"claim_version"`
+	Action           string             `json:"action"`
+	Stage            string             `json:"stage"`
+	Attempt          string             `json:"attempt"`        // the one to name to the host
+	DeployAttempt    string             `json:"deploy_attempt"` // the one an approval names
+	Image            string             `json:"image"`          // digest to run
+	ReplacesImage    string             `json:"replaces_image"`
+	ReplacesRevision string             `json:"replaces_revision"`
+	Pipeline         string             `json:"pipeline"`
+	Enrollment       string             `json:"enrollment"`
+	Approval         *pipeline.Envelope `json:"approval"`
+}
+
+// attempt is the one the current step names to the host.
+func (s State) attempt() string {
+	stage := s.Stages[s.At]
+	if s.Step == Restore {
+		return pipeline.RestoreAttempt(stage.Attempt, stage.Restores)
+	}
+	return stage.Attempt
+}
+
+// DecideClaim leases the due instruction of a release, or returns none. The
+// Worker names the enrollment it was configured with, so that a Worker of
+// another enrollment never acts.
+func DecideClaim(s State, enrollment string, now time.Time) (State, *Instruction, error) {
+	if enrollment != s.Enrollment {
+		return s, nil, operation.ErrConflict("enrollment_changed")
+	}
+	if s.Status != Running || s.Due.IsZero() || s.Due.After(now) {
+		return s, nil, nil
+	}
+	next := s.clone()
+	next.Due = now.Add(Lease)
+	next.Claim = Claim{Version: s.Claim.Version + 1, Action: actions[s.Step], Until: next.Due}
+	stage := next.Stages[next.At]
+	instruction := &Instruction{
+		Schema: InstructionSchema, Project: s.Project, Deployment: s.Deployment, OperationID: s.ID, ClaimVersion: next.Claim.Version,
+		Action: next.Claim.Action, Stage: stage.Name, Attempt: next.attempt(), DeployAttempt: stage.Attempt, Image: s.Image,
+		ReplacesImage: stage.ReplacesImage, ReplacesRevision: stage.ReplacesRevision, Pipeline: s.Digest, Enrollment: s.Enrollment,
+		Approval: stage.Approval,
+	}
+	if s.Step == Restore {
+		instruction.Image = stage.ReplacesImage
+	}
+	return next, instruction, nil
+}
