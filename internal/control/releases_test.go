@@ -365,6 +365,9 @@ func TestAnApprovalRacesANewerSubmission(t *testing.T) {
 		e.toWaiting(s.ID, "b")
 		envelope := e.approval(s.ID)
 		errs := race(2, func(n int) error {
+			if i%2 == n {
+				time.Sleep(time.Millisecond) // Each side leads in half of the rounds.
+			}
 			if n == 0 {
 				return e.weather().Approve(ctx, s.ID, envelope, ownerRole+":me")
 			}
@@ -394,7 +397,9 @@ func TestAnApprovalRacesANewerSubmission(t *testing.T) {
 			t.Fatalf("round %d: %v, %s", i, errs, old.Status)
 		}
 	}
-	t.Logf("approved %d, superseded %d", approved, superseded)
+	if approved == 0 || superseded == 0 {
+		t.Fatalf("approved %d, superseded %d: one order was never tried", approved, superseded)
+	}
 }
 
 func TestWhoMayDoWhat(t *testing.T) {
