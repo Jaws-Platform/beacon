@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/Jaws-Platform/beacon/compare/v0.11.0...v0.12.0) (2026-12-14)
+
+
+### Features
+
+* **controller:** persist and orchestrate managed gpu operations ([89bfc5f](https://github.com/Jaws-Platform/beacon/commit/89bfc5f94c060823502bc58500e2a07aa54db4eb))
+
 ## [0.11.0](https://github.com/Jaws-Platform/beacon/compare/v0.10.3...v0.11.0) (2026-12-13)
 
 
