@@ -79,3 +79,35 @@ func DecideClaim(s State, enrollment string, now time.Time) (State, *Instruction
 	}
 	return next, instruction, nil
 }
+
+// limit is how long the current step may take, and the reason it is held
+// after that. A healthy period and a check end by their answers alone.
+func (s State) limit() (time.Duration, string) {
+	switch s.Step {
+	case Prepare:
+		return imageMax, ImageMissing
+	case Deploy, Restore:
+		return time.Duration(s.Stages[s.At].DeploySeconds) * time.Second, DeployTimeLimit
+	}
+	return 0, ""
+}
+
+// Tick holds a due release that ran out of time, or asks to wake its Worker.
+// A live lease is not due, so a limit waits for the answer it may bring.
+func Tick(s State, now time.Time) (State, []Event, bool) {
+	if s.Status != Running || s.Due.IsZero() || s.Due.After(now) {
+		return s, nil, false
+	}
+	reason := ""
+	if limit, late := s.limit(); limit > 0 && now.Sub(s.Since) >= limit {
+		reason = late
+	}
+	if now.Sub(s.AnsweredAt) >= unansweredMax {
+		reason = Unobserved
+	}
+	if reason == "" {
+		return s, nil, true
+	}
+	next := s.clone()
+	return next, next.hold(reason), false
+}

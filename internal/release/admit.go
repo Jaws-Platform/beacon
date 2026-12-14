@@ -70,12 +70,23 @@ func Supersede(s State, by, actor string, _ time.Time) (State, []Event, error) {
 	return next, []Event{next.event("superseded", map[string]any{"by": by, "actor": actor})}, nil
 }
 
-// Reconcile holds an open release whose enrollment changed. Its targets and
-// any signature belong to the old one.
-func Reconcile(s State, enrollment string, _ time.Time) (State, []Event) {
-	if !s.Open() || s.Enrollment == enrollment || s.Status == Held && s.Reason == EnrollmentChanged {
+// Reconcile prepares an open release for a controller that has just started.
+// One whose enrollment changed is held, because its targets and any signature
+// belong to the old one. For the rest, nobody was asked while the controller
+// was down, so each limit leaves time for an answer.
+func Reconcile(s State, enrollment string, now time.Time) (State, []Event) {
+	if !s.Open() || s.Status == Held && s.Reason == EnrollmentChanged {
 		return s, nil
 	}
 	next := s.clone()
-	return next, next.hold(EnrollmentChanged)
+	if s.Enrollment != enrollment {
+		return next, next.hold(EnrollmentChanged)
+	}
+	if s.Status == Running {
+		next.AnsweredAt = now
+		if limit, _ := s.limit(); limit > 0 && now.Sub(s.Since) > limit-unansweredMax {
+			next.Since = now.Add(unansweredMax - limit)
+		}
+	}
+	return next, nil
 }
