@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/Jaws-Platform/beacon/compare/v0.13.0...v0.14.0) (2026-12-14)
+
+
+### Features
+
+* **controller:** run releases through the stages of their pipeline ([#53](https://github.com/Jaws-Platform/beacon/issues/53)) ([3cc0f80](https://github.com/Jaws-Platform/beacon/commit/3cc0f805ee47ec9b678b02a9deb3243e81aa47e2))
+
 ## [0.13.0](https://github.com/Jaws-Platform/beacon/compare/v0.12.0...v0.13.0) (2026-12-14)
 
 
