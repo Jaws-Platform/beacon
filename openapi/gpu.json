@@ -1616,8 +1616,13 @@
     },
     "securitySchemes": {
       "identity": {
+        "description": "Loopback only",
         "scheme": "bearer",
         "type": "http"
+      },
+      "private": {
+        "description": "Private GPU listener only",
+        "type": "mutualTLS"
       }
     }
   },
@@ -2200,6 +2205,9 @@
   "security": [
     {
       "identity": []
+    },
+    {
+      "private": []
     }
   ]
 }

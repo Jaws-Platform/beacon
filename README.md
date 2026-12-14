@@ -12,7 +12,7 @@ Beacon is the JAWS controller that wakes a project's release worker when a recor
 
 The controller is one Go executable in an image without a shell or interpreter. [Controller design](docs/architecture/controller-design.md) covers the source layout, runtime modes and tests. The v1 HTTP API is described by [openapi/private.json](openapi/private.json) and [openapi/local.json](openapi/local.json). [Replacing the Python controller](docs/operations/go-controller-cutover.md) covers cutover and rollback from v0.9.1.
 
-The [managed GPU operations guide](docs/managed-gpu.md) describes the separate API used for offline integration with [Core v0.36.0](https://github.com/Jaws-Platform/core/tree/v0.36.0). Run `beacon openapi gpu` to print its [specification](openapi/gpu.json). The installed listeners do not enable GPU operations.
+The [managed GPU operations guide](docs/managed-gpu.md) covers the opt-in private mTLS API and the offline fixture. Run `beacon openapi gpu` to print its [specification](openapi/gpu.json). Existing release modes keep GPU operations disabled.
 
 ## Legacy DynamoDB Core integration
 

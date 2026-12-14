@@ -13,7 +13,7 @@ import (
 )
 
 // GPUController wires a single API and scheduler to the same fenced writer.
-// No shipped runtime mode installs an identity provider or opts into it.
+// Private and loopback authentication are mutually exclusive.
 // Bootstrap is an explicit installation operation. Restarts require the
 // existing database and a separately reconciled dispatch decision.
 type GPUController struct {
@@ -25,7 +25,7 @@ type GPUController struct {
 func OpenGPU(ctx context.Context, url string, bootstrap bool, options httpapi.GPUOptions, wake func(context.Context, scheduler.Wake) error, log *slog.Logger) (*GPUController, error) {
 	service := options.Service
 	if service.Journal == nil || service.Now == nil || service.Archive == nil || service.Enrollment == nil || len(service.Root) != 32 ||
-		options.Authenticate == nil || options.Open == nil || wake == nil || log == nil {
+		(options.Authenticate == nil) == (options.Peer == nil) || options.Open == nil || wake == nil || log == nil {
 		return nil, errors.New("incomplete managed GPU installation")
 	}
 	dsn, err := postgres.DSN(url)
