@@ -5,8 +5,11 @@
 # The server runs on a private socket and without TCP. The task's health probe
 # uses TCP, so the controller waits until the real server starts.
 release_schema_add() {
-    local sockets status=0
+    local sockets status=0 stopping=''
     sockets=$(mktemp -d)
+    # This shell is the task's first process, which ignores signals that it does
+    # not trap. Bash runs the trap when the command in progress ends.
+    trap 'stopping=1' TERM INT
     if ! pg_ctl --silent --wait --timeout=90 --pgdata="$PGDATA" --options="-c listen_addresses='' \
         -c unix_socket_directories=$sockets -c fsync=on -c synchronous_commit=on -c archive_mode=on -c archive_timeout=300 \
         -c archive_command='/usr/local/bin/beacon storage archive %p %f'" start; then
@@ -23,5 +26,10 @@ release_schema_add() {
         status=1
     fi
     rm -rf -- "$sockets"
+    trap - TERM INT
+    if [[ -n $stopping ]]; then
+        echo 'Stopped before the database started, as asked' >&2
+        return 143
+    fi
     return "$status"
 }

@@ -187,6 +187,19 @@ func TestPostgresImageAddsTheReleaseSchema(t *testing.T) {
 	if err == nil || !strings.Contains(output, "Existing data is unchanged") || strings.Contains(output, "SCHEMA-STEP-DONE") {
 		t.Fatalf("a broken schema file: %v\n%s", err, output)
 	}
+	// A stop during the step ends the start, and the server never opens.
+	stopped := volume + "-stopped"
+	docker(t, "run", "--detach", "--network", "none", "--name", stopped, "--user", "postgres", "--volume", mount, "--env", "PGDATA=/var/lib/postgresql/data",
+		"--env", "RELEASE_SCHEMA=/tmp/slow.sql", "--entrypoint", "/bin/bash", postgresImage, "-c",
+		"set -Eeuo pipefail; echo 'SELECT pg_sleep(4)' > /tmp/slow.sql; source /app/postgres/release_schema.sh; release_schema_add; echo SCHEMA-STEP-DONE; sleep 60")
+	t.Cleanup(func() { _, _ = run("rm", "-f", stopped) })
+	waitForLog(t, stopped, "ready to accept connections")
+	asked := time.Now()
+	docker(t, "stop", "--time", "40", stopped)
+	if code, logs := docker(t, "inspect", "-f", "{{.State.ExitCode}}", stopped), docker(t, "logs", stopped); code != "143" || time.Since(asked) > 30*time.Second ||
+		strings.Contains(logs, "SCHEMA-STEP-DONE") || !strings.Contains(logs, "database system is shut down") {
+		t.Fatalf("a stop during the schema step: exit %s after %s\n%s", code, time.Since(asked), logs)
+	}
 	for range 2 { // and again, as at every start
 		if output, err = add(); err != nil || !strings.Contains(output, "SCHEMA-STEP-DONE") {
 			t.Fatalf("%v\n%s", err, output)
