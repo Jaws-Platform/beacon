@@ -24,6 +24,7 @@ var transports = []string{
 var layers = map[string][]string{
 	"canonical": append([]string{module}, transports...),
 	"operation": append([]string{module + "control", module + "promotion", "context", "os", "math/rand", "crypto/rand"}, transports...),
+	"release":   append([]string{module + "control", module + "promotion", "context", "os", "math/rand", "crypto/rand"}, transports...),
 	"promotion": append([]string{module + "control", "context", "os", "math/rand", "crypto/rand"}, transports...),
 	"control":   transports,
 }
