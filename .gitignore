@@ -6,3 +6,4 @@ node_modules/
 /vendor/
 # Pinned Python baseline for `make parity`
 /.baseline/
+/tests/rehearsal/out/

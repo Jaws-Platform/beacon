@@ -66,7 +66,7 @@ func NewAuthority(t testing.TB) *Authority {
 	return &Authority{PEM: encode("CERTIFICATE", der), Pool: pool, cert: cert, key: key, t: t}
 }
 
-func (a *Authority) issue(name string, usage x509.ExtKeyUsage) Identity {
+func (a *Authority) issue(name string, usage x509.ExtKeyUsage, hosts ...string) Identity {
 	a.t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -74,7 +74,7 @@ func (a *Authority) issue(name string, usage x509.ExtKeyUsage) Identity {
 	}
 	leaf := template(name)
 	leaf.KeyUsage, leaf.ExtKeyUsage = x509.KeyUsageDigitalSignature, []x509.ExtKeyUsage{usage}
-	leaf.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1)}
+	leaf.IPAddresses, leaf.DNSNames = []net.IP{net.IPv4(127, 0, 0, 1)}, hosts
 	der, err := x509.CreateCertificate(rand.Reader, leaf, a.cert, &key.PublicKey, a.key)
 	if err != nil {
 		a.t.Fatal(err)
@@ -91,8 +91,10 @@ func (a *Authority) issue(name string, usage x509.ExtKeyUsage) Identity {
 	}
 }
 
-// Server issues a server certificate for 127.0.0.1.
-func (a *Authority) Server() Identity { return a.issue("fixture origin", x509.ExtKeyUsageServerAuth) }
+// Server issues a server certificate for 127.0.0.1 and for the named hosts.
+func (a *Authority) Server(hosts ...string) Identity {
+	return a.issue("fixture origin", x509.ExtKeyUsageServerAuth, hosts...)
+}
 
 // Client issues a client certificate, such as the proxy's.
 func (a *Authority) Client(name string) Identity { return a.issue(name, x509.ExtKeyUsageClientAuth) }

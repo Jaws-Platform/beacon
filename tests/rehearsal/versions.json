@@ -1,0 +1,53 @@
+{
+  "components": {
+    "beacon": "v0.14.0",
+    "worker": "v0.12.0",
+    "core": "v0.39.0",
+    "release-tooling": "v0.7.0",
+    "host adapter": "v0.5.0"
+  },
+  "images": {
+    "beacon": "public.ecr.aws/y5x7d1s2/jaws-beacon@sha256:088db048374d5313f70bb7b25da47fe7811f17da1418a747c0f69e483a2f252c",
+    "postgres": "public.ecr.aws/y5x7d1s2/jaws-postgres@sha256:a877506b36b6a86bcaa6852778b4df60d1c0f3d648a80f3080d991d3e38459ba",
+    "worker": "public.ecr.aws/y5x7d1s2/jaws-worker@sha256:0456126614fd82109608ee149ecfe3c04a81ed7f94a4dd3b282bd0528398f77d",
+    "python": "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
+  },
+  "files": {
+    "proxy.py": {
+      "url": "https://raw.githubusercontent.com/Jaws-Platform/terraform-aws-release-tooling/e990af4c3c6ce123ece9709f2434f0f110c9e427/modules/postgresql/proxy.py",
+      "sha256": "e0c29e8190e712a832b3b5c283f3ae9948a42a211697c74d819fcf0b0412e489"
+    },
+    "adapter.py": {
+      "url": "https://raw.githubusercontent.com/Jaws-Platform/terraform-aws-jaws-lichess-bot/f2d2476e8c0952b6733da4d56e8854173eba4b08/modules/container-instance/governed/adapter.py",
+      "sha256": "0109c21449b21a7d0631a862a34da990333e755dae56dd4104387c65f4f7d375"
+    },
+    "container-records-sync.py": {
+      "url": "https://raw.githubusercontent.com/Jaws-Platform/terraform-aws-jaws-lichess-bot/f2d2476e8c0952b6733da4d56e8854173eba4b08/modules/container-instance/files/container-records-sync.py",
+      "sha256": "c60dd9c4f5ab627ff66e89f6485f8528663037fd15d8cb1312224eadd05820d6"
+    },
+    "backend.py": {
+      "url": "https://raw.githubusercontent.com/Jaws-Platform/terraform-aws-jaws-lichess-bot/f2d2476e8c0952b6733da4d56e8854173eba4b08/modules/container-instance/governed/fixture/backend.py",
+      "sha256": "b24a372bc92a5c9a9c5faa6519cc0dbdac93875c78bac3d578a3d09324a81269"
+    },
+    "observe.json": {
+      "url": "https://raw.githubusercontent.com/Jaws-Platform/terraform-aws-jaws-lichess-bot/f2d2476e8c0952b6733da4d56e8854173eba4b08/modules/container-instance/governed/observe.json",
+      "sha256": "31b0f6edba9c9c345498e5e84a0a75cd9f8ddf0816d19f64d850bca066a5a74b"
+    },
+    "apply.json": {
+      "url": "https://raw.githubusercontent.com/Jaws-Platform/terraform-aws-jaws-lichess-bot/f2d2476e8c0952b6733da4d56e8854173eba4b08/modules/container-instance/governed/apply.json",
+      "sha256": "b1c52999dc3be75c583e7bfbd9312283f453f540ce8b6e6e88f50665c50a850a"
+    },
+    "offline-smoke.json": {
+      "url": "https://raw.githubusercontent.com/Jaws-Platform/terraform-aws-jaws-lichess-bot/f2d2476e8c0952b6733da4d56e8854173eba4b08/modules/container-instance/governed/offline-smoke.json",
+      "sha256": "f88a701881f02808e983982740d5670f8f701c23a720cd36f66ec8f4a6f6b4f3"
+    },
+    "jaws-linux-arm64.tar.gz": {
+      "url": "https://github.com/Jaws-Platform/core/releases/download/v0.39.0/jaws-core-v0.39.0-linux-arm64.tar.gz",
+      "sha256": "94c84777148b8c9e19d3e7b17ab9ada057d64f4d4efc5ada5be349340439ad62"
+    },
+    "jaws-linux-amd64.tar.gz": {
+      "url": "https://github.com/Jaws-Platform/core/releases/download/v0.39.0/jaws-core-v0.39.0-linux-amd64.tar.gz",
+      "sha256": "ce9f22df80601d66b4c200f7c2bff2743fd48f571c5e72dab613a886f79ff4d1"
+    }
+  }
+}
