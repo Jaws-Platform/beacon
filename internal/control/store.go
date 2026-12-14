@@ -94,6 +94,8 @@ type releaseTx interface {
 	ReleaseByRequest(ctx context.Context, project, requestID string) (*release.State, error)
 	// OpenRelease returns and locks the release that holds a deployment, or nil.
 	OpenRelease(ctx context.Context, project, deployment string) (*release.State, error)
+	// OpenReleases returns and locks every open release of every project.
+	OpenReleases(ctx context.Context) ([]release.State, error)
 	Releases(ctx context.Context, project string) ([]release.State, error)
 	// InsertRelease reports false when the request ID already exists.
 	InsertRelease(ctx context.Context, s release.State) (bool, error)

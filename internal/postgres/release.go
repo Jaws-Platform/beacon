@@ -86,9 +86,18 @@ func (t tx) OpenRelease(ctx context.Context, project, deployment string) (*relea
 		WHERE project = $1 AND deployment = $2 AND status IN ('running', 'waiting', 'held') FOR UPDATE`, project, deployment)))
 }
 
+func (t tx) OpenReleases(ctx context.Context) ([]release.State, error) {
+	return t.releases(ctx, `SELECT record FROM beacon_release.releases
+		WHERE status IN ('running', 'waiting', 'held') ORDER BY project, deployment FOR UPDATE`)
+}
+
 func (t tx) Releases(ctx context.Context, project string) ([]release.State, error) {
-	rows, err := t.Query(ctx, `SELECT record FROM beacon_release.releases WHERE project = $1
+	return t.releases(ctx, `SELECT record FROM beacon_release.releases WHERE project = $1
 		ORDER BY created_at DESC, release_id DESC LIMIT 50`, project)
+}
+
+func (t tx) releases(ctx context.Context, query string, args ...any) ([]release.State, error) {
+	rows, err := t.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
