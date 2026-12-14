@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
 	"github.com/Jaws-Platform/beacon/internal/promotion"
+	"github.com/Jaws-Platform/beacon/internal/release"
 )
 
 // Runtime supplies the nondeterministic inputs of a use case.
@@ -35,6 +36,7 @@ type Tx interface {
 	approvalTx
 	promotionTx
 	canaryTx
+	releaseTx
 }
 
 type operationTx interface {
@@ -82,6 +84,26 @@ type canaryTx interface {
 	CanaryReservations(ctx context.Context, project, id string) ([]json.RawMessage, error)
 	// CanaryClaimed reports a recorded claim, by this actor when one is named.
 	CanaryClaimed(ctx context.Context, project, id, actor string) (bool, error)
+}
+
+// releaseTx is the storage of releases that the engine runs.
+type releaseTx interface {
+	// Release reads one record, locking it for the transaction when asked.
+	// A missing one is the operation_not_found refusal.
+	Release(ctx context.Context, project, id string, lock bool) (release.State, error)
+	ReleaseByRequest(ctx context.Context, project, requestID string) (*release.State, error)
+	// OpenRelease returns and locks the release that holds a deployment, or nil.
+	OpenRelease(ctx context.Context, project, deployment string) (*release.State, error)
+	Releases(ctx context.Context, project string) ([]release.State, error)
+	// InsertRelease reports false when the request ID already exists.
+	InsertRelease(ctx context.Context, s release.State) (bool, error)
+	SaveRelease(ctx context.Context, s release.State) error
+	AppendReleaseEvents(ctx context.Context, s release.State, at time.Time, events ...release.Event) error
+	ReleaseEvents(ctx context.Context, project, id string) ([]StoredEvent, error)
+	DueReleases(ctx context.Context, project, deployment string, now time.Time) ([]string, error)
+	// LastGood returns the image that last passed a stage, or an empty string.
+	LastGood(ctx context.Context, project, deployment, stage string) (string, error)
+	SetLastGood(ctx context.Context, s release.State, stage string, at time.Time) error
 }
 
 // StoredEvent is one history entry as recorded.

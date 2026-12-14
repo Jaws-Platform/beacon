@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source /app/storage_guard.sh
+source /app/postgres/release_schema.sh
 storage_postgres_binary
 
 export PGDATA=/database/pgdata
@@ -27,6 +28,8 @@ esac
 /usr/local/bin/beacon storage claim
 if [[ $BEACON_STORAGE_MODE == bootstrap ]]; then
     printf '%s\n' "${BEACON_INSTALLATION:?installation required}" > /database/installation
+else
+    release_schema_add # A new database gets it from initialize.sh.
 fi
 exec docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1 -c fsync=on -c synchronous_commit=on \
     -c archive_mode=on -c archive_timeout=300 \

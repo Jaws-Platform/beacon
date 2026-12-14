@@ -128,3 +128,76 @@ func TestPostgresImageArchivesWALThroughTheHelper(t *testing.T) {
 		}
 	}
 }
+
+// An installation that began before the release engine gets its schema when
+// this image starts on its data, before anything can connect over TCP.
+func TestPostgresImageAddsTheReleaseSchema(t *testing.T) {
+	script, err := os.ReadFile("../../postgres/start.sh")
+	if claim, add := strings.Index(string(script), "beacon storage claim"), strings.Index(string(script), "release_schema_add"); err != nil || claim < 0 || add < claim {
+		t.Fatalf("postgres/start.sh no longer adds the schema after the writer claim: %v", err)
+	}
+	volume := fmt.Sprintf("beacon-release-%d", time.Now().UnixNano())
+	docker(t, "volume", "create", volume)
+	t.Cleanup(func() { _, _ = run("volume", "rm", volume) })
+	mount := volume + ":/var/lib/postgresql/data"
+	serve := func(name string) func(string) string {
+		t.Helper()
+		container := volume + "-" + name
+		docker(t, "run", "--detach", "--network", "none", "--name", container, "--volume", mount, "--env", "POSTGRES_PASSWORD=fixture-owner",
+			"--env", "BEACON_RUNTIME_PASSWORD=fixture-runtime", "--entrypoint", "docker-entrypoint.sh", postgresImage, "postgres", "-c", "listen_addresses=127.0.0.1")
+		t.Cleanup(func() { _, _ = run("rm", "-f", container) })
+		query := func(sql string) (string, error) {
+			return run("exec", "--user", "postgres", container, "psql", "--no-psqlrc", "--tuples-only", "--no-align", "--host", "127.0.0.1", "--command", sql)
+		}
+		for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+			if _, err := query("SELECT 1"); err == nil {
+				return func(sql string) string {
+					t.Helper()
+					output, err := query(sql)
+					if err != nil {
+						t.Fatalf("%s\n%s", sql, output)
+					}
+					return output
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("PostgreSQL did not start\n%s", docker(t, "logs", container))
+			}
+		}
+	}
+	stop := func(name string) { docker(t, "stop", "--time", "60", volume+"-"+name) }
+	add := func(args ...string) (string, error) {
+		return run(append(append([]string{"run", "--rm", "--network", "none", "--user", "postgres", "--volume", mount, "--env", "PGDATA=/var/lib/postgresql/data"}, args...),
+			"--entrypoint", "/bin/bash", postgresImage, "-c", "set -Eeuo pipefail; source /app/postgres/release_schema.sh; release_schema_add; echo SCHEMA-STEP-DONE")...)
+	}
+	const version = "SELECT version FROM beacon_release.migration"
+
+	query := serve("new")
+	if got := query(version); got != "1" {
+		t.Fatalf("a new database has release schema %q", got)
+	}
+	// Put it back to how an earlier image left it, with an operation in it.
+	query(`DROP SCHEMA beacon_release CASCADE;
+		INSERT INTO beacon_local.operations (project, operation_id, request_id, digest, attempt_id, status, next_check_at)
+		VALUES ('weather', gen_random_uuid(), 'old', 'd', gen_random_uuid(), 'completed', NULL)`)
+	stop("new")
+
+	// A file that fails ends the start and leaves the data as it was.
+	output, err := add("--env", "RELEASE_SCHEMA=/app/storage_guard.sh")
+	if err == nil || !strings.Contains(output, "Existing data is unchanged") || strings.Contains(output, "SCHEMA-STEP-DONE") {
+		t.Fatalf("a broken schema file: %v\n%s", err, output)
+	}
+	for range 2 { // and again, as at every start
+		if output, err = add(); err != nil || !strings.Contains(output, "SCHEMA-STEP-DONE") {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		if strings.Contains(output, "listening on IPv4") || strings.Contains(output, "listening on IPv6") {
+			t.Fatalf("the server listened on TCP while the schema was added\n%s", output)
+		}
+	}
+
+	query = serve("after")
+	if got := query(version + `; SELECT count(*) FROM beacon_local.operations WHERE request_id = 'old'; SELECT version FROM beacon_local.schema_version`); got != "1\n1\n2" {
+		t.Fatalf("after adding the schema: %q", got)
+	}
+}

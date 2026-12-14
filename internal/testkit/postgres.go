@@ -126,10 +126,17 @@ func Managed(t testing.TB) *Database {
 		}
 	}
 	database.Exec(strings.Join(statements, "\n"))
+	database.Exec(ReleaseSchema(t))
 	runtime, _ := url.Parse(database.URL)
 	runtime.User = url.UserPassword("beacon_runtime", "fixture")
 	database.RuntimeURL = runtime.String()
 	return database
+}
+
+// ReleaseSchema is the file the PostgreSQL image applies at every start.
+func ReleaseSchema(t testing.TB) string {
+	t.Helper()
+	return read(t, "internal", "postgres", "schema", "release.sql")
 }
 
 // Exec runs statements as the fixture superuser.
