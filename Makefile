@@ -1,6 +1,6 @@
 GO ?= go
 
-.PHONY: image postgres-image fixture-image check-go unit acceptance parity openapi check-openapi test
+.PHONY: image postgres-image fixture-image check-go unit acceptance rehearsal parity openapi check-openapi test
 
 image:
 	docker build --platform linux/amd64 --tag jaws-beacon:local .
@@ -17,6 +17,7 @@ check-go:
 	$(GO) mod verify
 	$(GO) vet ./...
 	$(GO) vet -tags image ./tests/image/
+	$(GO) vet -tags rehearsal ./tests/rehearsal/
 
 # Unit tests, PostgreSQL tests and the black-box process suite. Without
 # BEACON_TEST_POSTGRES_URL a disposable PostgreSQL container is started.
@@ -28,6 +29,12 @@ unit:
 # and the PostgreSQL image archiving WAL to a stand-in bucket.
 acceptance: image postgres-image fixture-image
 	$(GO) test -tags image -count=1 ./tests/image/
+
+# The released programs of every component together, against stand-ins for AWS.
+# See tests/rehearsal/README.md.
+rehearsal:
+	cd tests/rehearsal/standin && python3 -B -m unittest test_aws
+	$(GO) test -tags rehearsal -count=1 -timeout 60m -parallel 8 ./tests/rehearsal/
 
 # The black-box suite on the Go controller, the last Python controller and
 # the handoff from one to the other.
