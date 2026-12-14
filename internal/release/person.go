@@ -88,7 +88,7 @@ func DecideCancel(s State, actor string, now time.Time) (State, []Event, error) 
 	case Waiting:
 		return cancelled()
 	case Held:
-		if s.Reason == DeployTimeLimit && !s.untouched(now) {
+		if s.Reason == DeployTimeLimit && !s.untouched() {
 			return s, nil, operation.ErrConflict("deploy_in_progress")
 		}
 		return cancelled()
@@ -106,7 +106,7 @@ func DecideCancel(s State, actor string, now time.Time) (State, []Event, error) 
 			}
 			return s, nil, operation.ErrConflict("restore_in_progress")
 		}
-		if s.untouched(now) {
+		if s.untouched() {
 			return cancelled()
 		}
 		return s, nil, operation.ErrConflict("deploy_in_progress")

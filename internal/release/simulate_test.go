@@ -55,19 +55,20 @@ func (h *modelHost) observe(attempt string, now time.Time) *Host {
 
 // world is one release with everything around it.
 type world struct {
-	t        *testing.T
-	random   *rand.Rand
-	now      time.Time
-	release  State
-	hosts    []*modelHost
-	before   []container // what each stage ran before its first Apply
-	approved map[string]bool
-	happened map[string]bool // "STAGE EVENT"
-	touched  bool            // someone else changed a host, or a person closed a held release
-	calm     bool            // no more faults: the release must come to an end
-	history  []string
-	serial   int
-	last     *Report // for a report that arrives twice
+	t          *testing.T
+	random     *rand.Rand
+	now        time.Time
+	release    State
+	hosts      []*modelHost
+	before     []container // what each stage ran before its first Apply
+	approved   map[string]bool
+	happened   map[string]bool // "STAGE EVENT"
+	touched    bool            // someone else changed a host, or a person closed a held release
+	calm       bool            // no more faults: the release must come to an end
+	history    []string
+	serial     int
+	onTheirWay []command
+	last       *Report // for a report that arrives twice
 }
 
 func (w *world) chance(percent int) bool { return !w.calm && w.random.IntN(100) < percent }
@@ -111,6 +112,41 @@ func (w *world) keep(next State, events []Event) {
 	if len(events) > 0 {
 		w.note("%s -> %s %s %s", types(events), next.Status, next.Step, next.Reason)
 	}
+}
+
+// command is an Apply on its way to a host.
+type command struct {
+	arrives                        time.Time
+	index                          int
+	attempt, expected, image, mode string
+}
+
+// send hands an Apply to Systems Manager, which may take a minute to deliver it.
+func (w *world) send(index int, attempt, expected, image, mode string) {
+	c := command{w.now, index, attempt, expected, image, mode}
+	if w.chance(30) {
+		c.arrives = w.now.Add(time.Duration(w.random.IntN(60)) * time.Second)
+	}
+	w.onTheirWay = append(w.onTheirWay, c)
+	w.deliver()
+}
+
+// deliver gives hosts what has arrived. No host may begin anything for a
+// release that nobody watches.
+func (w *world) deliver() {
+	var left []command
+	for _, c := range w.onTheirWay {
+		if w.now.Before(c.arrives) {
+			left = append(left, c)
+			continue
+		}
+		h := w.hosts[c.index]
+		if h.changes[c.attempt] == nil && h.open == "" && c.expected == h.now.revision && w.release.Status != Running {
+			w.broken("the host begins %s while the release is %s %s", c.attempt, w.release.Status, w.release.Reason)
+		}
+		w.apply(c.index, c.attempt, c.expected, c.image, c.mode)
+	}
+	w.onTheirWay = left
 }
 
 // apply is what the host does with a command, and where the rules are checked.
@@ -214,7 +250,7 @@ func (w *world) work(i *Instruction) Report {
 		if begun {
 			if r.Host.Outcome == "open" {
 				r.Sent = true
-				w.apply(index, i.Attempt, i.ExpectedRevision, i.Image, "deploy")
+				w.send(index, i.Attempt, i.ExpectedRevision, i.Image, "deploy")
 			}
 			return r
 		}
@@ -227,20 +263,20 @@ func (w *world) work(i *Instruction) Report {
 				w.broken("the approval is for something else: %+v %v", a, err)
 			}
 			if w.chance(5) {
-				r.Host, r.Refused = nil, ApprovalExpired
+				r.Refused = ApprovalExpired
 				return r
 			}
 		}
 		if index > 0 && w.chance(5) {
-			r.Host, r.Refused = nil, EarlierStageChanged
+			r.Refused = EarlierStageChanged
 			return r
 		}
 		if h.now.revision != i.ReplacesRevision {
-			r.Host, r.Refused = nil, TargetChanged
+			r.Refused = TargetChanged
 			return r
 		}
 		r.Sent = true
-		w.apply(index, i.Attempt, i.ExpectedRevision, i.Image, "deploy")
+		w.send(index, i.Attempt, i.ExpectedRevision, i.Image, "deploy")
 	case ActionCheck:
 		if r.Host.State == HostReady && r.Host.Attempt == i.Attempt && !w.chance(5) {
 			r.Check = &Check{Outcome: "passed", CommandID: "c", EvidenceDigest: digest("7")}
@@ -254,8 +290,8 @@ func (w *world) work(i *Instruction) Report {
 		}
 		if !begun {
 			ours := h.now.attempt == i.DeployAttempt || pipeline.RestoreOf(h.now.attempt, i.DeployAttempt) || h.now.attempt == "rollback-"+i.DeployAttempt
-			if !ours && h.now.revision != i.ReplacesRevision {
-				r.Host, r.Refused = nil, NotOurs
+			if !ours && (h.now.running || h.now.revision != i.ReplacesRevision) {
+				r.Refused = NotOurs
 				return r
 			}
 			if h.now.revision != i.ExpectedRevision {
@@ -264,7 +300,7 @@ func (w *world) work(i *Instruction) Report {
 		}
 		// An open attempt is sent again as it began. The host does not say how.
 		r.Sent = true
-		w.apply(index, i.Attempt, i.ExpectedRevision, i.Image, "restore")
+		w.send(index, i.Attempt, i.ExpectedRevision, i.Image, "restore")
 	}
 	return r
 }
@@ -286,7 +322,7 @@ func (w *world) people() {
 		w.approved[s.Stages[s.At].Attempt] = true
 		w.keep(next, events)
 	case s.Status == Held && (w.calm || w.chance(50)):
-		if w.chance(25) {
+		if w.random.IntN(100) < 25 { // Also without new faults: a retry may never help.
 			if next, events, err := DecideCancel(s, owner, w.now); err == nil {
 				w.touched = true // Closing a held release leaves the host as it is.
 				w.keep(next, events)
@@ -360,6 +396,7 @@ func (w *world) pass() {
 		next, events := Reconcile(w.release, w.release.Enrollment, w.now)
 		w.keep(next, events)
 	}
+	w.deliver()
 	w.settle()
 	w.accidents()
 	w.people()
@@ -434,6 +471,8 @@ func simulate(t *testing.T, seed uint64) State {
 		w.calm = i >= 200
 		w.pass()
 	}
+	w.now = w.now.Add(time.Minute)
+	w.deliver()
 	if w.release.Open() {
 		w.broken("still %s in %s after 200 passes without a fault", w.release.Status, w.release.Step)
 	}

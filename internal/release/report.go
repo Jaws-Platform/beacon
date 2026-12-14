@@ -69,7 +69,7 @@ func DecideReport(s State, r Report, in Inputs) (State, []Event, error) {
 	}
 	next := s.clone()
 	next.Claim = Claim{Version: s.Claim.Version}
-	next.remember(r)
+	next.remember(r, s.Claim.Until.Add(-Lease), in.Now)
 	decide := map[Step]func(*State, Report, Inputs) ([]Event, bool){
 		Prepare: (*State).prepared, Deploy: (*State).deployed, RunCheck: (*State).checked, Healthy: (*State).observed,
 		Restore: (*State).restored,
@@ -82,15 +82,18 @@ func DecideReport(s State, r Report, in Inputs) (State, []Event, error) {
 }
 
 // remember keeps what the host answered, and whether the attempt was sent.
-func (s *State) remember(r Report) {
+// The host answered after the claim, and an Apply was sent before the report.
+func (s *State) remember(r Report, claimed, reported time.Time) {
 	stage := s.stage()
 	stage.Unanswered = false
-	stage.Sent = stage.Sent || r.Sent
+	if r.Sent {
+		stage.SentAt = reported
+	}
 	if r.Host == nil {
 		return
 	}
 	answer := *r.Host
-	stage.LastHost = &answer
+	stage.LastHost, stage.LookedAt = &answer, claimed
 	if settled(r.Host) {
 		stage.HostRevision = r.Host.Revision
 	}
@@ -98,11 +101,18 @@ func (s *State) remember(r Report) {
 
 // untouched reports whether the host settled without ever beginning the
 // current attempt, and can no longer receive it.
-func (s State) untouched(now time.Time) bool {
+func (s State) untouched() bool {
 	stage := s.Stages[s.At]
-	return !stage.Unanswered && settled(stage.LastHost) && stage.LastHost.Outcome == outcomeUnknown &&
-		(!stage.Sent || now.Sub(s.AnsweredAt) >= sendWindow)
+	return !stage.Unanswered && stage.notBegun() && !stage.onItsWay()
 }
+
+// notBegun reports whether the host did not know the current attempt when it
+// last answered.
+func (g Stage) notBegun() bool { return settled(g.LastHost) && g.LastHost.Outcome == outcomeUnknown }
+
+// onItsWay reports whether an Apply of the current attempt could still reach
+// the host after its last answer.
+func (g Stage) onItsWay() bool { return !g.SentAt.IsZero() && g.LookedAt.Sub(g.SentAt) < sendWindow }
 
 // again asks the same question later. Only a usable answer postpones the limit
 // on going without one.
@@ -168,10 +178,17 @@ func (s *State) deployed(r Report, in Inputs) ([]Event, bool) {
 	switch r.Refused {
 	case "":
 	case TargetChanged:
+		// An Apply on its way names the old revision, and the host refuses it.
 		return s.prepareAgain(in), true
-	case EarlierStageChanged, ImageMissing:
-		return s.hold(r.Refused), true
-	case ApprovalInvalid, ApprovalExpired, ApprovalMismatch:
+	case EarlierStageChanged, ImageMissing, ApprovalInvalid, ApprovalExpired, ApprovalMismatch:
+		if s.stage().onItsWay() {
+			// The host may still begin, so nobody may close this release yet.
+			s.again(in.Now, deployPoll, true)
+			return nil, true
+		}
+		if r.Refused == EarlierStageChanged || r.Refused == ImageMissing {
+			return s.hold(r.Refused), true
+		}
 		if s.steps().Approval == "" {
 			return s.hold(r.Refused), true // The Worker and the template disagree.
 		}
@@ -263,7 +280,7 @@ func (s *State) advance(in Inputs) []Event {
 // restore goes back to the image that the stage ran before.
 func (s *State) restore(ending Ending, now time.Time) Event {
 	s.stage().Restores++
-	s.stage().Sent = false
+	s.stage().SentAt = time.Time{}
 	s.enter(Restore, now)
 	s.Ending = ending
 	return s.event("restoring", map[string]any{
@@ -386,7 +403,7 @@ func (s *State) restored(r Report, in Inputs) ([]Event, bool) {
 func (s *State) restoreAgain(now time.Time, after time.Duration, outcome string) []Event {
 	event := s.event("restore_not_begun", map[string]any{"restore_attempt": s.attempt(), "outcome": outcome})
 	s.stage().Restores++
-	s.stage().Sent = false
+	s.stage().SentAt = time.Time{}
 	s.again(now, after, true)
 	return []Event{event}
 }

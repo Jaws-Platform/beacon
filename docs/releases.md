@@ -94,8 +94,8 @@ A wake names a project and an operation. The Worker claims with its enrollment d
 | `prepare` | Confirm that the stage's registry has `image` at this digest, and observe the host |
 | `deploy` | Observe. If the host has not begun `attempt`, check the approval, the earlier stage and that the host still names `expected_revision`, then send Apply. If the host has stopped waiting for this attempt (`uncertain`, `open`), send the same one again |
 | `check` | Observe, and run the host's check |
-| `observe` | Observe |
-| `restore` | Observe. If the host has not begun `attempt`, check that what it runs came from `deploy_attempt`, a restore of it or its `rollback-ATTEMPT`, or is still `replaces_revision`. If it names `expected_revision`, send Apply in restore mode with `image`. If it names another one, send nothing: Beacon learns it from the answer. If the host has stopped waiting for this attempt, send the same one again |
+| `observe` | Observe. `attempt` may name a restore |
+| `restore` | Observe. If the host has not begun `attempt`, check that what it runs came from `deploy_attempt`, a restore of it or its `rollback-ATTEMPT`, or that it is stopped and still names `replaces_revision`. If it names `expected_revision`, send Apply in restore mode with `image`. If it names another one, send nothing: Beacon learns it from the answer. If the host has stopped waiting for this attempt, send the same one again |
 
 **Every Apply names `expected_revision` from the instruction.** A host continues an interrupted attempt only with the revision it began with, and it does not say which that was while the attempt is open.
 
@@ -113,6 +113,8 @@ All six members are required, and so are the six of `host`.
 | `sent` | An Apply may have reached the host. True after a lost reply. False when AWS refused the request, so that a person can still cancel |
 | `refused` | Empty, or why the Worker did not act: `image_missing`, `target_changed`, `not_ours`, `earlier_stage_changed`, `approval_invalid`, `approval_expired`, `approval_mismatch` |
 | `check` | The verdict: `outcome` (`passed` or `failed`), `reason`, `command_id` and `evidence_digest`. Null without a verdict |
+
+An Apply can reach the host up to a minute after it was sent. So once one may have been sent, Beacon acts on a refusal only when the host still does not know the attempt 5 minutes later. Only `target_changed` takes effect at once, because the host refuses a command that names an old revision. After a deploy limit, Beacon asks for `observe` in place of `deploy` or `restore` for the same time.
 
 Report `host` as null when anything the action depends on gave no answer, the **earlier** stage's host included. Beacon then counts the silence, and holds the release after 10 minutes.
 

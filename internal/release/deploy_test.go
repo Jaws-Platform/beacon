@@ -273,6 +273,40 @@ func TestDeployAnswers(t *testing.T) {
 	}
 }
 
+// An Apply that was sent may still arrive. Until it cannot, a refusal does not
+// let a person or a newer release close this one.
+func TestARefusalWaitsForAnEarlierSend(t *testing.T) {
+	unknown := host(HostReady, oldRevision, "before", digest("a"), "unknown")
+	for _, refused := range []string{ApprovalExpired, ApprovalInvalid, ApprovalMismatch, EarlierStageChanged, ImageMissing} {
+		for name, sent := range map[string]func() State{
+			"sent": func() State {
+				s, _ := report(t, at(t, 1, Deploy), start, Report{Host: unknown, Sent: true})
+				return s
+			},
+			"perhaps sent, and the report was lost": func() State {
+				s, _ := claim(t, at(t, 1, Deploy), start)
+				return s
+			},
+		} {
+			s := sent()
+			last := s.Due
+			for s.Due.Before(last.Add(sendWindow - 30*time.Second)) {
+				s, _ = report(t, s, s.Due, Report{Host: unknown, Refused: refused})
+				if s.Status != Running || s.Step != Deploy || s.Stages[1].Approval != at(t, 1, Deploy).Stages[1].Approval {
+					t.Fatalf("%s, %s: %s %s", refused, name, s.Status, s.Reason)
+				}
+			}
+			s, _ = report(t, s, last.Add(sendWindow), Report{Host: unknown, Refused: refused})
+			if s.Status == Running || s.Reason != refused {
+				t.Errorf("%s, %s: still %s %s", refused, name, s.Status, s.Reason)
+			}
+		}
+		if s, _ := report(t, at(t, 1, Deploy), start, Report{Host: unknown, Refused: refused}); s.Status == Running {
+			t.Errorf("%s: waits for nothing", refused)
+		}
+	}
+}
+
 func TestAnUnexpectedRefusalIsRefused(t *testing.T) {
 	leased, instruction := claim(t, at(t, 0, Prepare), start)
 	if _, _, err := DecideReport(leased, Report{ClaimVersion: instruction.ClaimVersion, Attempt: attemptA, Refused: ApprovalExpired}, inputs(start)); code(err) != "unexpected_refusal" {

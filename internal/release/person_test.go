@@ -240,7 +240,7 @@ func TestCancelADeployThatNeverBegan(t *testing.T) {
 		{"not sent", &Report{Host: untouched}, false, 0, ""},
 		{"not sent, but asked again", &Report{Host: untouched}, true, 0, "deploy_in_progress"},
 		{"just sent", &Report{Host: untouched, Sent: true}, false, 0, "deploy_in_progress"},
-		{"sent long ago and never begun", &Report{Host: untouched, Sent: true}, false, sendWindow, ""},
+		{"sent long ago, and not seen since", &Report{Host: untouched, Sent: true}, false, time.Hour, "deploy_in_progress"},
 		{"open", &Report{Host: host(HostUncertain, "", "", "", "open"), Sent: true}, false, time.Hour, "deploy_in_progress"},
 		{"busy", &Report{Host: host(HostBusy, "", "", "", "")}, false, time.Hour, "deploy_in_progress"},
 		{"silent", &Report{}, false, time.Hour, "deploy_in_progress"},
@@ -261,6 +261,41 @@ func TestCancelADeployThatNeverBegan(t *testing.T) {
 			if code(err) != tc.want || err == nil && (next.Status != Cancelled || types(events) != "cancelled") {
 				t.Errorf("%s, held %v: %v %s", tc.name, held, err, next.Status)
 			}
+		}
+	}
+	// Once the limit passes, nothing more is sent. The host is asked until the
+	// last Apply can no longer arrive, and then the release can be closed.
+	for _, step := range []Step{Deploy, Restore} {
+		s := at(t, 1, step)
+		if step == Restore {
+			s = restoring(t)
+		}
+		unknown := func() *Host { return host(HostReady, oldRevision, "before", digest("a"), "unknown") }
+		limit := s.Since.Add(8100 * time.Second)
+		s.stage().SentAt, s.stage().LookedAt, s.stage().LastHost = limit, limit.Add(-time.Second), unknown()
+		s.Due, s.AnsweredAt = limit.Add(10*time.Second), limit
+		for {
+			next, events, wake := Tick(s, s.Due)
+			if next.Status == Held {
+				if s = next; s.Reason != DeployTimeLimit || types(events) != "held" {
+					t.Fatalf("%s: %+v", step, s)
+				}
+				break
+			}
+			leased, i := claim(t, s, s.Due)
+			if !wake || i.Action != ActionObserve || s.Due.After(limit.Add(sendWindow+time.Minute)) {
+				t.Fatalf("%s: %s at %v", step, i.Action, s.Due.Sub(limit))
+			}
+			var err error
+			if s, _, err = DecideReport(leased, Report{ClaimVersion: i.ClaimVersion, Attempt: i.Attempt, Host: unknown()}, inputs(s.Due.Add(time.Second))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if late := s.Stages[1].LookedAt.Sub(limit); late < sendWindow {
+			t.Errorf("%s: held %v after the last send", step, late)
+		}
+		if next, _, err := DecideCancel(s, owner, s.Since); err != nil || next.Status != Cancelled {
+			t.Errorf("%s: %v", step, err)
 		}
 	}
 	// A restore that never begins is the same once it is held.

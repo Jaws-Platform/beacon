@@ -71,8 +71,8 @@ const (
 	unansweredMax = 10 * time.Minute
 	imageMax      = time.Hour
 
-	// sendWindow is how long after the last Apply a host that does not know the
-	// attempt can still receive it. The Worker gives Run Command 60 seconds.
+	// sendWindow is how long after an Apply the host can still receive it. The
+	// Worker gives Run Command 60 seconds.
 	sendWindow = 5 * time.Minute
 )
 
@@ -115,15 +115,18 @@ type Stage struct {
 	// attempt is open the host names none.
 	LastHost     *Host  `json:"last_host,omitempty"`
 	HostRevision string `json:"host_revision,omitempty"`
-	// Whether the current attempt was sent, and whether an instruction is out
-	// whose report never came. Both decide if the host can still be untouched.
-	Sent        bool   `json:"sent,omitempty"`
-	Unanswered  bool   `json:"unanswered,omitempty"`
-	Revision    string `json:"revision,omitempty"` // ours, once ready
-	HealthyFrom *int64 `json:"healthy_from,omitempty"`
-	HealthyLast int64  `json:"healthy_last,omitempty"`
-	Restores    int    `json:"restores,omitempty"`
-	Passed      bool   `json:"passed,omitempty"`
+	// The latest time at which the current attempt may have been sent, the
+	// earliest at which the host can have given LastHost, and whether an
+	// instruction is out whose report never came. Together they decide if the
+	// host can still be untouched.
+	SentAt      time.Time `json:"sent_at,omitzero"`
+	LookedAt    time.Time `json:"looked_at,omitzero"`
+	Unanswered  bool      `json:"unanswered,omitempty"`
+	Revision    string    `json:"revision,omitempty"` // ours, once ready
+	HealthyFrom *int64    `json:"healthy_from,omitempty"`
+	HealthyLast int64     `json:"healthy_last,omitempty"`
+	Restores    int       `json:"restores,omitempty"`
+	Passed      bool      `json:"passed,omitempty"`
 }
 
 // Ending is the result a restore leads to.

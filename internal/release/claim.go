@@ -71,6 +71,12 @@ func DecideClaim(s State, enrollment string, now time.Time) (State, *Instruction
 	next := s.clone()
 	next.Due = now.Add(Lease)
 	next.Claim = Claim{Version: s.Claim.Version + 1, Action: actions[s.Step], Until: next.Due}
+	if next.stage().Unanswered && s.Claim.Action != ActionObserve && (s.Step == Deploy || s.Step == Restore) {
+		next.stage().SentAt = now // The Worker that never reported may have sent it.
+	}
+	if limit, reason := s.limit(); reason == DeployTimeLimit && now.Sub(s.Since) >= limit {
+		next.Claim.Action = ActionObserve // Tick explains why.
+	}
 	next.stage().Unanswered = true
 	stage := next.Stages[next.At]
 	instruction := &Instruction{
@@ -97,8 +103,21 @@ func (s State) limit() (time.Duration, string) {
 	return 0, ""
 }
 
+// grace is how long a host that has not begun its attempt is asked in all.
+func (s State) grace() time.Duration {
+	limit, _ := s.limit()
+	if stage := s.Stages[s.At]; stage.notBegun() && stage.onItsWay() {
+		limit += 2 * sendWindow
+	}
+	return limit
+}
+
 // Tick holds a due release that ran out of time, or asks to wake its Worker.
 // A live lease is not due, so a limit waits for the answer it may bring.
+//
+// A host that never began its attempt can still receive the last Apply after
+// the limit. So nothing more is sent, and the host is asked until the Apply can
+// no longer arrive. Then a person knows whether the release can be closed.
 func Tick(s State, now time.Time) (State, []Event, bool) {
 	if s.Status != Running || s.Due.IsZero() || s.Due.After(now) {
 		return s, nil, false
@@ -106,6 +125,9 @@ func Tick(s State, now time.Time) (State, []Event, bool) {
 	reason := ""
 	if limit, late := s.limit(); limit > 0 && now.Sub(s.Since) >= limit {
 		reason = late
+	}
+	if reason == DeployTimeLimit && now.Sub(s.Since) < s.grace() {
+		reason = ""
 	}
 	if now.Sub(s.AnsweredAt) >= unansweredMax {
 		reason = Unobserved
