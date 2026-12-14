@@ -173,7 +173,9 @@ var stages = map[string]struct{ account, instance string }{
 	"prod": {"333333333333", "i-33333333333333333"},
 }
 
-func newWorld(t *testing.T) *world {
+// newWorld starts an installation. Its healthy period is 40 seconds unless a
+// scenario needs another one.
+func newWorld(t *testing.T, healthyFor ...string) *world {
 	t.Helper()
 	t.Parallel()
 	random := make([]byte, 4)
@@ -190,7 +192,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(w.remove)
 	w.docker("network", "create", "--internal", w.id)
 	w.run("client", "python", []string{"--env", "SSL_CERT_FILE=/world/ca.pem", "--volume", artifacts + ":/artifacts:ro"}, "sleep", "infinity")
-	w.enroll()
+	w.enroll(append(healthyFor, "40s")[0])
 	w.startAWS()
 	for stage := range stages {
 		w.startHost(stage)
@@ -284,7 +286,7 @@ func (w *world) remove() {
 
 // enroll writes the owner's and the project's files from the contract's
 // example, and lets the released CLI make everything else from them.
-func (w *world) enroll() {
+func (w *world) enroll(healthyFor string) {
 	w.t.Helper()
 	shared, err := fs.Sub(examples.Files(), "shared")
 	must(w.t, err)
@@ -300,7 +302,7 @@ func (w *world) enroll() {
 	public := pipeline.FormatPublicKey(w.key.Public().(ed25519.PublicKey))
 	w.write("platform/registries/identities.hcl", change("registries/identities.hcl", "ed25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", public))
 	w.write("platform/registries/pipelines.hcl", change("registries/pipelines.hcl", `min = "5m"`, `min = "30s"`))
-	w.write("project/project.hcl", change("requests/catalog-api.hcl", `healthy_for = "5m" `, `healthy_for = "40s"`))
+	w.write("project/project.hcl", change("requests/catalog-api.hcl", `healthy_for = "5m" `, `healthy_for = "`+healthyFor+`"`))
 
 	document := func(name, file string) map[string]string {
 		return map[string]string{"name": name, "version": "3", "sha256": versions.Files[file].SHA256}
