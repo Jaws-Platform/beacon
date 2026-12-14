@@ -12,8 +12,11 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/Jaws-Platform/contract/pipeline"
+
 	"github.com/Jaws-Platform/beacon/internal/operation"
 	"github.com/Jaws-Platform/beacon/internal/promotion"
+	"github.com/Jaws-Platform/beacon/internal/release"
 )
 
 // schemaNames resolves the type names two packages share.
@@ -23,6 +26,15 @@ var schemaNames = map[reflect.Type]string{
 	reflect.TypeFor[promotion.Summary]():   "PromotionSummary",
 	reflect.TypeFor[operation.SSMReport](): "SSMReportRequest",
 	reflect.TypeFor[operation.Envelope]():  "Envelope",
+	reflect.TypeFor[pipeline.Envelope]():   "ReleaseApproval",
+	reflect.TypeFor[pipeline.Project]():    "WrittenPipeline",
+	reflect.TypeFor[pipeline.Resolved]():   "ResolvedPipeline",
+	reflect.TypeFor[pipeline.Build]():      "PipelineBuild",
+	reflect.TypeFor[pipeline.Stage]():      "PipelineStage",
+	reflect.TypeFor[release.Instruction](): "ReleaseInstruction",
+	reflect.TypeFor[release.Report]():      "ReleaseReportRequest",
+	reflect.TypeFor[release.Host]():        "ReleaseHost",
+	reflect.TypeFor[release.Check]():       "ReleaseCheck",
 }
 
 func schemaName(t reflect.Type, hint string) string {

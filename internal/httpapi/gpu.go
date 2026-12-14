@@ -109,7 +109,7 @@ func NewGPU(o GPUOptions) http.Handler {
 			auth := r.Header.Values("Authorization")
 			if r.Method != rt.method ||
 				r.Header.Get("Accept") != gpu.Media || !gpu.Label.MatchString(project) || id != "" && !operation.UUID.MatchString(id) {
-				writeJSONError(w, &Error{403, "invalid_gpu_request"})
+				writeJSONError(w, &Error{status: 403, Code: "invalid_gpu_request"})
 				return
 			}
 			var actor string
@@ -124,7 +124,7 @@ func NewGPU(o GPUOptions) http.Handler {
 				actor, err = o.Authenticate(r.Context(), project, strings.TrimPrefix(auth[0], "Bearer "))
 			}
 			if err != nil || actor == "" {
-				writeJSONError(w, &Error{403, "unknown_principal"})
+				writeJSONError(w, &Error{status: 403, Code: "unknown_principal"})
 				return
 			}
 			c := control.GPUCall{Project: project, ID: id, Actor: actor, Action: rt.action, Request: r.PathValue("request")}
@@ -168,7 +168,7 @@ func NewGPU(o GPUOptions) http.Handler {
 				obj := parts[n]
 				f, err := o.Open(r.Context(), result.Receipt.Plan.Binding.Bucket, obj)
 				if err != nil {
-					writeJSONError(w, &Error{409, "version_unavailable"})
+					writeJSONError(w, &Error{status: 409, Code: "version_unavailable"})
 					return
 				}
 				defer f.Close()

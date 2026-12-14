@@ -79,7 +79,7 @@ func (o *origin) expect(method, project, suffix, role, body string, status int, 
 
 func privateOrigin(t *testing.T, grants map[string]map[string][]string, configure func(*control.Private, control.Grants)) *origin {
 	t.Helper()
-	database := testkit.Local(t)
+	database := testkit.Managed(t)
 	dsn, err := postgres.DSN(database.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func privateOrigin(t *testing.T, grants map[string]map[string][]string, configur
 	proxy, other, server := authority.Client("proxy"), authority.Client("other"), authority.Server()
 	o := &origin{t: t, private: private}
 	o.server = httptest.NewUnstartedServer(httpapi.New(httpapi.Options{
-		Profile: httpapi.Private, Service: private, ProxyFingerprint: proxy.Fingerprint,
+		Profile: httpapi.Private, Service: private, Releases: private, ProxyFingerprint: proxy.Fingerprint,
 	}))
 	o.server.TLS = &tls.Config{
 		Certificates: []tls.Certificate{server.Certificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: authority.Pool,

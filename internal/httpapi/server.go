@@ -35,9 +35,10 @@ const Version = "1"
 
 // Options configures one listener's handler.
 type Options struct {
-	Profile Profile
-	Service Service
-	Canary  CanaryService // nil unless a canary run is enrolled
+	Profile  Profile
+	Service  Service
+	Canary   CanaryService  // nil unless a canary run is enrolled
+	Releases ReleaseService // nil unless the profile runs releases
 	// ProxyFingerprint is the lowercase hex SHA-256 of the only client
 	// certificate a Private listener trusts.
 	ProxyFingerprint string
@@ -66,9 +67,12 @@ func apiConfig() huma.Config {
 }
 
 func newRegistry(router chi.Router, o Options) *registry {
-	r := &registry{api: humachi.New(router, apiConfig()), service: o.Service, canary: o.Canary, profile: o.Profile, log: o.Log}
+	r := &registry{api: humachi.New(router, apiConfig()), service: o.Service, canary: o.Canary, releases: o.Releases, profile: o.Profile, log: o.Log}
 	r.describeAPI()
 	r.operations()
+	if o.Profile == Private {
+		r.retryRoute()
+	}
 	if o.Profile == Private && o.Canary != nil {
 		r.canaryRoutes()
 	}
@@ -121,14 +125,14 @@ func (s *server) envelope(next http.Handler) http.Handler {
 				}
 				s.options.Log.Error("request handler panicked", "method", r.Method, "path", r.URL.Path, "panic", describe(failure))
 				if recorder.status == 0 {
-					writeJSONError(recorder, &Error{http.StatusInternalServerError, "internal_error"})
+					writeJSONError(recorder, &Error{status: http.StatusInternalServerError, Code: "internal_error"})
 				}
 			}
 			s.options.Log.Debug("request", "method", r.Method, "path", r.URL.Path, "status", recorder.status,
 				"duration_ms", time.Since(started).Milliseconds())
 		}()
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
-			writeJSONError(recorder, &Error{http.StatusNotImplemented, "method_not_supported"})
+			writeJSONError(recorder, &Error{status: http.StatusNotImplemented, Code: "method_not_supported"})
 			return
 		}
 		next.ServeHTTP(recorder, r)
@@ -167,7 +171,7 @@ func trustProxy(fingerprint string, next http.Handler) http.Handler {
 				return
 			}
 		}
-		writeJSONError(w, &Error{http.StatusForbidden, "untrusted_proxy"})
+		writeJSONError(w, &Error{status: http.StatusForbidden, Code: "untrusted_proxy"})
 	})
 }
 
