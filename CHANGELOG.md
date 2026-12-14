@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/Jaws-Platform/beacon/compare/v0.12.0...v0.13.0) (2026-12-14)
+
+
+### Features
+
+* **controller:** serve private gpu operations with versioned storage and project wakes ([#51](https://github.com/Jaws-Platform/beacon/issues/51)) ([11f0a5a](https://github.com/Jaws-Platform/beacon/commit/11f0a5a8180ec940262c23083245419d939c11c6))
+
 ## [0.12.0](https://github.com/Jaws-Platform/beacon/compare/v0.11.0...v0.12.0) (2026-12-14)
 
 
