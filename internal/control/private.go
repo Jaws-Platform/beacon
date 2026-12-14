@@ -19,12 +19,13 @@ type Private struct {
 	Publishers map[string]map[string]Publisher
 	SSMRoutes  map[string]SSMRoute
 	Promotions map[string]*Promotion
+	Releases   map[string]*Releases
 	Canary     *Canary // nil unless a canary run is bound
 }
 
 var privateRoles = map[Action]string{
 	ActionList: RoleReader, ActionLookup: RoleReader, ActionEvents: RoleReader, ActionSubmit: RoleSubmitter,
-	ActionApprove: RoleIssuer, ActionCancel: RoleCanceller, ActionClaim: RoleWorker, ActionReport: RoleWorker,
+	ActionApprove: RoleIssuer, ActionCancel: RoleCanceller, ActionClaim: RoleWorker, ActionReport: RoleWorker, ActionRetry: RoleCanceller,
 	ActionCanaryWake: RoleCanaryOperator, ActionCanaryClaim: RoleWorker, ActionCanaryReport: RoleWorker,
 }
 
@@ -66,7 +67,11 @@ func (p *Private) Authorize(a Access) (Grant, error) {
 	worker := a.Action == ActionClaim || a.Action == ActionReport
 	_, qualifies := p.SSMRoutes[a.Project]
 	_, promotes := p.Promotions[a.Project]
-	if worker && (qualifies || promotes) && operation.UUID.MatchString(a.OperationID) {
+	_, runs := p.Releases[a.Project]
+	if a.Action == ActionRetry && !runs {
+		return Grant{}, errRoute
+	}
+	if worker && (qualifies || promotes || runs) && operation.UUID.MatchString(a.OperationID) {
 		grant.Scoped = true
 		grant.Actor, err = p.principal(a.Caller, a.Project, role)
 		return grant, err
@@ -83,7 +88,13 @@ func (p *Private) Authorize(a Access) (Grant, error) {
 	if a.Action == ActionSubmit && len(p.Publishers[a.Project]) > 0 {
 		role, grant.Publisher = RolePublisher, true
 	}
-	if grant.Actor, err = p.principal(a.Caller, a.Project, role); err != nil {
+	grant.Actor, err = p.principal(a.Caller, a.Project, role)
+	if err != nil && runs && a.Action == ActionLookup {
+		// CI follows the release it submitted. It reads releases only.
+		grant.Publisher = true
+		grant.Actor, err = p.principal(a.Caller, a.Project, RolePublisher)
+	}
+	if err != nil {
 		return Grant{}, err
 	}
 	if worker {
@@ -95,6 +106,9 @@ func (p *Private) Authorize(a Access) (Grant, error) {
 // Submit admits an operator request, or a CI publication bound to the
 // publisher's enrolled deployment, repository and policy revision.
 func (p *Private) Submit(ctx context.Context, g Grant, in Submission) (operation.State, *operation.Publication, bool, error) {
+	if in.Pipeline != nil {
+		return operation.State{}, nil, false, operation.ErrConflict("pipeline_not_enrolled")
+	}
 	ops := p.Projects[g.Project]
 	intent := operation.Intent{RequestID: in.RequestID, Digest: in.Digest, Actor: g.Actor}
 	fail := func(err error) (operation.State, *operation.Publication, bool, error) {
@@ -132,6 +146,9 @@ func (p *Private) List(ctx context.Context, g Grant) ([]operation.State, error) 
 }
 
 func (p *Private) Lookup(ctx context.Context, g Grant, id string) (operation.State, *promotion.Summary, error) {
+	if g.Publisher {
+		return operation.State{}, nil, operation.ErrNotFound("operation_not_found")
+	}
 	return p.Projects[g.Project].Lookup(ctx, id)
 }
 

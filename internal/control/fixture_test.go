@@ -102,3 +102,14 @@ func race[T any](n int, fn func(int) T) []T {
 	group.Wait()
 	return results
 }
+
+// openRuntime connects as the restricted role of a managed database.
+func openRuntime(t *testing.T, database *testkit.Database) *postgres.Store {
+	t.Helper()
+	dsn, err := postgres.DSN(database.RuntimeURL)
+	ok(t, err)
+	opened, err := postgres.Open(context.Background(), dsn)
+	ok(t, err)
+	t.Cleanup(opened.Close)
+	return opened
+}

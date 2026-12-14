@@ -9,8 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
+	"github.com/Jaws-Platform/beacon/internal/postgres"
+	"github.com/Jaws-Platform/beacon/internal/promotion"
+	"github.com/Jaws-Platform/beacon/internal/scheduler"
 	"github.com/Jaws-Platform/beacon/internal/testkit"
+	"github.com/Jaws-Platform/contract/pipeline"
 )
 
 func localEnvironment() Environment {
@@ -175,6 +180,92 @@ func TestPrivateRoutesKeepQualificationExecutionAndCanaryApart(t *testing.T) {
 		if _, err := parse(env); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
+	}
+}
+
+const releaseEntry = `{"weather":{"release":{"pipeline":"p","template":{"stage":[{"name":"dev","check":"image"}]},"enrollment_digest":"sha256:` +
+	`eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","worker_arn":"arn:aws:lambda:us-east-1:111111111111:function:weather:8","deploy_seconds":{"dev":600}}}}`
+
+// A project runs its releases on one path only. The old paths read the same
+// Worker role, and would act on the same hosts.
+func TestReleasesShareNoProjectWithTheOldPaths(t *testing.T) {
+	grants, err := control.ParseGrants(`{"weather":{"AROAABCDEFGHIJKLMN34":["worker"],"AROAABCDEFGHIJKLMN56":["publisher"]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := Environment{"AWS_REGION": "us-east-1", "BEACON_RELEASES": releaseEntry,
+		"BEACON_CI_PUBLISHERS": `{"weather":{"release":{"publisher_role_id":"AROAABCDEFGHIJKLMN56","source_repository":"222222222222.dkr.ecr.us-east-1.amazonaws.com/weather","policy_revision":"r"}}}`}
+	routes, err := parseRoutes(env, grants, nil)
+	if err != nil || len(routes.releases["weather"]) != 1 {
+		t.Fatalf("%+v %v", routes.releases, err)
+	}
+	if none, err := parseRoutes(with(env, "BEACON_RELEASES", unset), grants, nil); err != nil || len(none.releases) != 0 {
+		t.Fatalf("%+v %v", none.releases, err)
+	}
+	ssm := `{"weather":{"deployment":"release","binding_digest":"sha256:` + strings.Repeat("b", 64) + `","worker_arn":"arn:aws:lambda:us-east-1:111111111111:function:qualify:2"}}`
+	if _, err := parseRoutes(with(env, "BEACON_SSM_ROUTES", ssm), grants, nil); err == nil || !strings.Contains(err.Error(), "weather") {
+		t.Errorf("an SSM route beside releases: %v", err)
+	}
+	if _, err := parseRoutes(env, grants, []promotion.Held{{Project: "weather"}}); err == nil || !strings.Contains(err.Error(), "weather") {
+		t.Errorf("a held promotion beside releases: %v", err)
+	}
+	for name, r := range map[string]privateRoutes{
+		"promotion": {promotions: map[string]promotion.Route{"weather": {}}},
+		"canary":    {canary: &control.CanaryConfig{Project: "weather"}},
+	} {
+		r.releases = routes.releases
+		if err := r.exclusive(nil); err == nil || !strings.Contains(err.Error(), "weather") {
+			t.Errorf("a %s beside releases: %v", name, err)
+		}
+	}
+}
+
+type notified struct{ calls []string }
+
+func (n *notified) Notify(_ context.Context, function string, payload []byte) error {
+	n.calls = append(n.calls, function+" "+string(payload))
+	return nil
+}
+
+func TestADueReleaseWakesItsNumberedWorker(t *testing.T) {
+	database := testkit.Managed(t)
+	dsn, err := postgres.DSN(database.RuntimeURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := postgres.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	grants, _ := control.ParseGrants(`{"weather":{"AROAABCDEFGHIJKLMN34":["worker"],"AROAABCDEFGHIJKLMN56":["publisher"]}}`)
+	publishers, _ := control.ParsePublishers(`{"weather":{"release":{"publisher_role_id":"AROAABCDEFGHIJKLMN56","source_repository":"222222222222.dkr.ecr.us-east-1.amazonaws.com/weather","policy_revision":"r"}}}`, grants)
+	enrolled, err := control.ParseReleases(releaseEntry, grants, publishers, "us-east-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &control.Releases{Project: "weather", Deployments: enrolled["weather"], Store: store, Runtime: runtime()}
+	functions := &notified{}
+	jobs := privateJobs(&control.Private{Releases: map[string]*control.Releases{"weather": engine}}, functions)
+	if len(jobs) != 1 || jobs[0].Name != "release:weather/release" {
+		t.Fatalf("%+v", jobs)
+	}
+	passes := scheduler.Scheduler{Jobs: jobs, Log: slog.New(slog.DiscardHandler)}
+	passes.Pass(context.Background())
+	if len(functions.calls) != 0 {
+		t.Fatal(functions.calls)
+	}
+	written := pipeline.Project{Pipeline: "p", Stages: []pipeline.Stage{{Name: "dev", Check: "image"}}}
+	s, _, err := engine.Submit(context.Background(), control.Grant{Project: "weather", Actor: "AROAABCDEFGHIJKLMN56:ci", Publisher: true}, control.Submission{
+		RequestID: "ci-1", Digest: "sha256:" + strings.Repeat("b", 64), Pipeline: &written, Publication: &operation.Publication{Deployment: "release",
+			SourceRepository: "222222222222.dkr.ecr.us-east-1.amazonaws.com/weather", PolicyRevision: "r", EvidenceDigest: "sha256:" + strings.Repeat("f", 64)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes.Pass(context.Background())
+	want := `arn:aws:lambda:us-east-1:111111111111:function:weather:8 {"project":"weather","operation_id":"` + s.ID + `"}`
+	if len(functions.calls) != 1 || functions.calls[0] != want {
+		t.Fatalf("%v, want %s", functions.calls, want)
 	}
 }
 

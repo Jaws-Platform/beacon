@@ -109,6 +109,20 @@ type privateRoutes struct {
 	publishers map[string]map[string]control.Publisher
 	ssm        map[string]control.SSMRoute
 	promotions map[string]promotion.Route
+	releases   map[string]map[string]control.Enrolled
+}
+
+// exclusive refuses a project that would run its releases on two paths.
+func (r privateRoutes) exclusive(held []promotion.Held) error {
+	for _, project := range sorted(r.releases) {
+		_, qualifies := r.ssm[project]
+		_, promotes := r.promotions[project]
+		waits := slices.ContainsFunc(held, func(h promotion.Held) bool { return h.Project == project })
+		if qualifies || promotes || waits || r.canary != nil && r.canary.Project == project {
+			return fmt.Errorf("BEACON_RELEASES names %s, which also has an SSM route, a promotion or the canary", project)
+		}
+	}
+	return nil
 }
 
 func parseRoutes(env Environment, grants control.Grants, held []promotion.Held) (r privateRoutes, err error) {
@@ -127,6 +141,12 @@ func parseRoutes(env Environment, grants control.Grants, held []promotion.Held) 
 		return r, err
 	}
 	if r.promotions, err = promotion.ParseRoutes(env.or("BEACON_PROMOTION_EXECUTIONS", "{}"), grants.Workers, held, region); err != nil {
+		return r, err
+	}
+	if r.releases, err = control.ParseReleases(env.or("BEACON_RELEASES", "{}"), grants, r.publishers, region); err != nil {
+		return r, err
+	}
+	if err = r.exclusive(held); err != nil {
 		return r, err
 	}
 	for _, execution := range r.promotions {
@@ -187,7 +207,20 @@ func runPrivate(ctx context.Context, env Environment, log *slog.Logger) error {
 			Project: project, Timing: privateTiming(qualifies), SchemaBuild: build, Store: store, Runtime: runtime(),
 		}
 	}
-	options := httpapi.Options{Profile: httpapi.Private, Service: private, ProxyFingerprint: settings.fingerprint, Log: log}
+	options := httpapi.Options{Profile: httpapi.Private, Service: private, Releases: private, ProxyFingerprint: settings.fingerprint, Log: log}
+	if len(routes.releases) > 0 {
+		// An installation that enrolls no release never reads this schema.
+		if err := store.VerifyReleases(ctx); err != nil {
+			return err
+		}
+		private.Releases = map[string]*control.Releases{}
+		for project, deployments := range routes.releases {
+			private.Releases[project] = &control.Releases{Project: project, Deployments: deployments, Store: store, Runtime: runtime()}
+		}
+		if err := private.ReconcileReleases(ctx); err != nil {
+			return fmt.Errorf("reconcile open releases: %w", err)
+		}
+	}
 	if routes.canary != nil {
 		authority, err := awsadapter.NewCanary(ctx, *routes.canary)
 		if err != nil {
@@ -211,7 +244,7 @@ func runPrivate(ctx context.Context, env Environment, log *slog.Logger) error {
 	}
 
 	paused := listener{address: fmt.Sprintf("0.0.0.0:%d", settings.port), handler: httpapi.New(options), tls: settings.tls, log: log}
-	if len(routes.ssm) > 0 || len(private.Promotions) > 0 {
+	if len(routes.ssm) > 0 || len(private.Promotions) > 0 || len(private.Releases) > 0 {
 		// Only enrolled routes are ever woken; general dispatch stays paused.
 		limits := awsadapter.Limits{Attempts: 1, Connect: 2 * time.Second, Read: 4 * time.Second, PinEndpoints: true}
 		loaded, err := awsadapter.Load(ctx, "", limits)
@@ -230,8 +263,10 @@ type notifier interface {
 	Notify(ctx context.Context, function string, payload []byte) error
 }
 
-// privateJobs wakes each enrolled SSM Worker for its due operations and each
-// enrolled promotion Worker while its execution is due.
+// privateJobs wakes each enrolled SSM Worker for its due operations, each
+// enrolled promotion Worker while its execution is due, and the Worker of each
+// deployment whose release has a due step. Finding the due releases also holds
+// the ones that ran out of time.
 func privateJobs(private *control.Private, functions notifier) []scheduler.Job {
 	send := func(arn string) func(context.Context, scheduler.Wake) error {
 		return func(ctx context.Context, wake scheduler.Wake) error {
@@ -260,6 +295,25 @@ func privateJobs(private *control.Private, functions notifier) []scheduler.Job {
 				return []scheduler.Wake{{Project: project, OperationID: execution.Route.Operation()}}, nil
 			},
 		})
+	}
+	for _, project := range sorted(private.Releases) {
+		engine := private.Releases[project]
+		for _, deployment := range sorted(engine.Deployments) {
+			jobs = append(jobs, scheduler.Job{
+				Name: "release:" + project + "/" + deployment, Send: send(engine.Deployments[deployment].WorkerARN),
+				Due: func(ctx context.Context) ([]scheduler.Wake, error) {
+					ids, err := engine.Advance(ctx, deployment)
+					if err != nil {
+						return nil, err
+					}
+					wakes := make([]scheduler.Wake, len(ids))
+					for i, id := range ids {
+						wakes[i] = scheduler.Wake{Project: project, OperationID: id}
+					}
+					return wakes, nil
+				},
+			})
+		}
 	}
 	return jobs
 }

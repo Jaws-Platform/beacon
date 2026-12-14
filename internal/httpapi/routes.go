@@ -15,6 +15,7 @@ import (
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
 	"github.com/Jaws-Platform/beacon/internal/promotion"
+	"github.com/Jaws-Platform/beacon/internal/release"
 )
 
 // Service is what the operation routes need from a profile's use cases.
@@ -68,12 +69,14 @@ type actionInput struct {
 
 type healthOutput struct{ Body Health }
 
+// operationOutput carries an Operation, or a Release for a deployment whose
+// releases Beacon runs.
 type operationOutput struct {
 	Status int
-	Body   Operation
+	Body   any
 }
 
-type listOutput struct{ Body OperationList }
+type listOutput struct{ Body any }
 
 type eventsOutput struct{ Body EventList }
 
@@ -114,12 +117,13 @@ type route struct {
 
 // registry is the full route table of one API profile.
 type registry struct {
-	api     huma.API
-	service Service
-	canary  CanaryService
-	profile Profile
-	log     *slog.Logger
-	routes  []route
+	api      huma.API
+	service  Service
+	canary   CanaryService
+	releases ReleaseService
+	profile  Profile
+	log      *slog.Logger
+	routes   []route
 }
 
 // fail maps a use case failure and logs the unexpected ones. Use cases fail
@@ -212,7 +216,12 @@ func (r *registry) operations() {
 		submit.role = control.RoleSubmitter + " or " + control.RolePublisher
 		submit.request = append(submit.request, PublicationRequest{})
 		submit.exposure = []string{"private", "hosted-ci"}
-		submit.description += " A project with enrolled CI publishers accepts only the publication form from its publisher role."
+		submit.description += " A project with enrolled CI publishers accepts only the publication form from its publisher role." +
+			" A deployment whose releases Beacon runs also needs the pipeline that the project wrote out. It is refused with" +
+			" pipeline_does_not_fit and every problem, or with release_open and the release that holds the deployment. A release" +
+			" that waits for an approval is superseded."
+		submit.request = append(submit.request, ReleaseRequest{})
+		submit.response = append(submit.response, Release{})
 	}
 	register(r, submit, func(ctx context.Context, in *submitInput) (*operationOutput, error) {
 		body, err := decodeObject(in.RawBody)
@@ -228,21 +237,29 @@ func (r *registry) operations() {
 		if err != nil {
 			return nil, err
 		}
+		if engine := r.engine(ctx); engine != nil && submission.Publication != nil && engine.Runs(submission.Publication.Deployment) {
+			s, created, err := engine.Submit(ctx, grant, submission)
+			if err != nil {
+				return nil, err
+			}
+			return &operationOutput{Status: createdStatus(created), Body: releaseBody(s, engine.Runtime.Now())}, nil
+		}
 		state, publication, created, err := r.service.Submit(ctx, grant, submission)
 		if err != nil {
 			return nil, err
 		}
-		output := &operationOutput{Status: http.StatusOK, Body: operationBody(state)}
-		output.Body.Publication = publication
-		if created {
-			output.Status = http.StatusCreated
-		}
-		return output, nil
+		admitted := operationBody(state)
+		admitted.Publication = publication
+		return &operationOutput{Status: createdStatus(created), Body: admitted}, nil
 	})
 
+	listed := []any{OperationList{}}
+	if r.profile == Private {
+		listed = []any{ProjectList{}}
+	}
 	register(r, route{
 		id: "list-operations", method: http.MethodGet, path: operationsPath, action: control.ActionList,
-		role: control.RoleReader, status: 200, errors: []int{403, 404}, response: []any{OperationList{}},
+		role: control.RoleReader, status: 200, errors: []int{403, 404}, response: listed,
 		exposure: []string{"private"}, summary: "List operations",
 		description: "The 50 most recently created operations of the project, newest first.",
 	}, func(ctx context.Context, _ *projectInput) (*listOutput, error) {
@@ -250,27 +267,50 @@ func (r *registry) operations() {
 		if err != nil {
 			return nil, err
 		}
-		output := &listOutput{OperationList{make([]Operation, len(states))}}
+		operations := OperationList{make([]Operation, len(states))}
 		for i, state := range states {
-			output.Body.Operations[i] = operationBody(state)
+			operations.Operations[i] = operationBody(state)
 		}
-		return output, nil
+		if r.profile == Local {
+			return &listOutput{operations}, nil
+		}
+		list := ProjectList{OperationList: operations}
+		if engine := r.engine(ctx); engine != nil {
+			releases, err := engine.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, s := range releases {
+				list.Releases = append(list.Releases, releaseBody(s, engine.Runtime.Now()))
+			}
+		}
+		return &listOutput{list}, nil
 	})
 
+	one := []any{Operation{}}
+	if r.profile == Private {
+		one = append(one, Release{})
+	}
 	register(r, route{
 		id: "get-operation", method: http.MethodGet, path: operationPath, action: control.ActionLookup,
-		role: control.RoleReader, status: 200, errors: []int{403, 404}, response: []any{Operation{}},
+		role: control.RoleReader, status: 200, errors: []int{403, 404}, response: one,
 		exposure: []string{"private"}, summary: "Read an operation",
 		description: "The operation keeps its own status. When a promotion has started, the promotion object " +
 			"summarizes its latest journal entry and identifies the approval and retry inputs by digest only.",
 	}, func(ctx context.Context, in *operationInput) (*operationOutput, error) {
+		if engine, found, err := r.release(ctx, in.OperationID); err != nil || found != nil {
+			if err != nil {
+				return nil, err
+			}
+			return &operationOutput{Status: http.StatusOK, Body: releaseBody(*found, engine.Runtime.Now())}, nil
+		}
 		state, summary, err := r.service.Lookup(ctx, granted(ctx), in.OperationID)
 		if err != nil {
 			return nil, err
 		}
-		output := &operationOutput{Status: http.StatusOK, Body: operationBody(state)}
-		output.Body.Promotion = summary
-		return output, nil
+		body := operationBody(state)
+		body.Promotion = summary
+		return &operationOutput{Status: http.StatusOK, Body: body}, nil
 	})
 
 	register(r, route{
@@ -279,7 +319,16 @@ func (r *registry) operations() {
 		exposure: []string{"private"}, summary: "Read an operation's history",
 		description: "Every event of the operation in sequence order. History is never truncated.",
 	}, func(ctx context.Context, in *operationInput) (*eventsOutput, error) {
-		events, err := r.service.Events(ctx, granted(ctx), in.OperationID)
+		engine, found, err := r.release(ctx, in.OperationID)
+		if err != nil {
+			return nil, err
+		}
+		var events []control.StoredEvent
+		if found != nil {
+			events, err = engine.Events(ctx, in.OperationID)
+		} else {
+			events, err = r.service.Events(ctx, granted(ctx), in.OperationID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -298,6 +347,21 @@ func (r *registry) operations() {
 		if err != nil {
 			return nil, err
 		}
+		engine, found, err := r.release(ctx, in.OperationID)
+		if err != nil {
+			return nil, err
+		}
+		if found != nil {
+			payload, okPayload := body.str("payload")
+			signature, okSignature := body.str("signature")
+			if !body.only("payload", "signature") || !okPayload || !okSignature {
+				return nil, invalid("invalid_approval_envelope")
+			}
+			if err := engine.Approve(ctx, in.OperationID, operation.Envelope{Payload: payload, Signature: signature}, granted(ctx).Actor); err != nil {
+				return nil, err
+			}
+			return &acceptedOutput{Accepted{"awaiting_verification"}}, nil
+		}
 		envelope, err := decodeEnvelope(body)
 		if err != nil {
 			return nil, err
@@ -311,7 +375,7 @@ func (r *registry) operations() {
 	register(r, route{
 		id: "cancel-operation", method: http.MethodPost, path: operationPath + "/cancel", action: control.ActionCancel,
 		role: control.RoleCanceller, status: 200, also: []int{202}, errors: []int{400, 403, 404, 409},
-		request: []any{Empty{}}, response: []any{Operation{}}, exposure: []string{"private"},
+		request: []any{Empty{}}, response: one, exposure: []string{"private"},
 		summary: "Cancel an operation",
 		description: "Returns 200 with status cancelled, or 202 with status cancelling while an issued launch " +
 			"claim may still reach the provider. Completed work is refused with 409 operation_completed.",
@@ -322,6 +386,20 @@ func (r *registry) operations() {
 		}
 		if len(body) != 0 {
 			return nil, invalid("invalid_cancellation")
+		}
+		engine, found, err := r.release(ctx, in.OperationID)
+		if err != nil {
+			return nil, err
+		}
+		if found != nil {
+			if err := engine.Cancel(ctx, in.OperationID, granted(ctx).Actor); err != nil {
+				return nil, err
+			}
+			output, err := r.decided(ctx, engine, in.OperationID)
+			if err == nil && output.Body.(Release).Status != string(release.Cancelled) {
+				output.Status = http.StatusAccepted // The stage goes back first.
+			}
+			return output, err
 		}
 		state, pending, err := r.service.Cancel(ctx, granted(ctx), in.OperationID)
 		if err != nil {
@@ -355,12 +433,27 @@ func (r *registry) operations() {
 		claim.description += paused + "An enrolled SSM Worker sends {} and an enrolled promotion Worker sends " +
 			`{"promotion":true} on the same path. Workers decode the claim strictly.`
 		report.request = []any{operation.SSMReport{}, PromotionReportRequest{}}
-		report.description += paused + "The SSM form carries the offline gate receipt; the promotion form names the phase outcome."
+		claim.request = append(claim.request, ReleaseClaimRequest{})
+		claim.response = append(claim.response, release.Instruction{})
+		claim.description += " The Worker of a project whose releases Beacon runs names its enrollment and gets one instruction."
+		report.request = append(report.request, release.Report{})
+		report.description += paused + "A Worker of such a project reports what its host answered. The SSM form carries the offline gate receipt; the promotion form names the phase outcome."
 	}
 	register(r, claim, func(ctx context.Context, in *actionInput) (*claimOutput, error) {
 		body, err := decodeObject(in.RawBody)
 		if err != nil {
 			return nil, err
+		}
+		if engine := r.engine(ctx); engine != nil {
+			enrollment, err := decodeReleaseClaim(body)
+			if err != nil {
+				return nil, err
+			}
+			instruction, err := engine.Claim(ctx, in.OperationID, enrollment)
+			if err != nil || instruction == nil {
+				return &claimOutput{Status: http.StatusNoContent}, err
+			}
+			return &claimOutput{http.StatusOK, instruction}, nil
 		}
 		result, err := r.service.Claim(ctx, granted(ctx), in.OperationID, decodeClaim(body))
 		switch {
@@ -378,8 +471,22 @@ func (r *registry) operations() {
 		if err != nil {
 			return nil, err
 		}
+		if engine := r.engine(ctx); engine != nil {
+			answer, err := decodeReleaseReport(body)
+			if err != nil {
+				return nil, err
+			}
+			return nil, engine.Report(ctx, in.OperationID, answer)
+		}
 		return nil, r.service.Report(ctx, granted(ctx), in.OperationID, decodeReport(body))
 	})
+}
+
+func createdStatus(created bool) int {
+	if created {
+		return http.StatusCreated
+	}
+	return http.StatusOK
 }
 
 func (r *registry) canaryRoutes() {

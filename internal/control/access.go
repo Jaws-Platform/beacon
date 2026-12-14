@@ -3,6 +3,8 @@ package control
 import (
 	"regexp"
 
+	"github.com/Jaws-Platform/contract/pipeline"
+
 	"github.com/Jaws-Platform/beacon/internal/operation"
 	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
@@ -22,6 +24,7 @@ const (
 	ActionCancel
 	ActionClaim
 	ActionReport
+	ActionRetry // a release only
 	ActionCanaryWake
 	ActionCanaryClaim
 	ActionCanaryReport
@@ -54,6 +57,7 @@ type Submission struct {
 	RequestID   string
 	Digest      string
 	Publication *operation.Publication
+	Pipeline    *pipeline.Project // for a deployment whose releases Beacon runs
 }
 
 // ClaimMessage describes the body of a claim request.

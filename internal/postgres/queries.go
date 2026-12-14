@@ -142,9 +142,13 @@ func (t tx) List(ctx context.Context, project string) ([]operation.State, error)
 }
 
 func (t tx) Events(ctx context.Context, project, id string) ([]control.StoredEvent, error) {
-	rows, err := t.Query(ctx, `
+	return t.events(ctx, `
 		SELECT sequence, type, detail::text, created_at FROM beacon_local.events
 		WHERE project = $1 AND operation_id = $2 ORDER BY sequence`, project, id)
+}
+
+func (t tx) events(ctx context.Context, query, project, id string) ([]control.StoredEvent, error) {
+	rows, err := t.Query(ctx, query, project, id)
 	if err != nil {
 		return nil, err
 	}

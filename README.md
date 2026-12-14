@@ -14,6 +14,8 @@ The controller is one Go executable in an image without a shell or interpreter. 
 
 The [managed GPU operations guide](docs/managed-gpu.md) covers the opt-in private mTLS API and the offline fixture. Run `beacon openapi gpu` to print its [specification](openapi/gpu.json). Existing release modes keep GPU operations disabled.
 
+Beacon can also [run a release through the stages of its pipeline](docs/releases.md): prepare, approval, deploy, check, healthy period and restore. It does so only for deployments in `BEACON_RELEASES`. No released Worker supports it yet.
+
 ## Legacy DynamoDB Core integration
 
 Core v0.7.0 supplies `RELEASE_TABLE` (the DynamoDB table name) and `PROJECT_WORKERS` (a JSON object mapping each enrolled project to its exact Lambda function ARN). The image targets Linux x86_64 and uses the AWS SDK's region and task credentials. The integration baseline is Core v0.7.0 with Contract v0.7.0. [Released installer](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/internal/provider/releasetooling/module/main.tf) · [Operator guide](https://github.com/Jaws-Platform/core/blob/5fd58334bdb280ebec2eb9cf4c05edbc68e9826f/examples/release-tooling/README.md) · [Contract](https://github.com/Jaws-Platform/contract/tree/b2583f6a847ec893ec0653bd69b5c94090e9cfca)
@@ -82,7 +84,8 @@ Build the application and guarded PostgreSQL images for Linux ARM64 with
 The PostgreSQL image requires a hard NFS mount, an owner-controlled S3 writer
 grant, and either explicit empty-store bootstrap or the expected retained
 installation and database identity. Its normal runtime user cannot change
-schema or rewrite history. The image carries the Beacon executable for
+schema or rewrite history. At every start, the image adds the
+[release schema](docs/releases.md#storage-and-going-back) if the database lacks it. The image carries the Beacon executable for
 `beacon storage claim`, which writes the grant, and `beacon storage archive`,
 which PostgreSQL runs for each completed WAL file. Neither overwrites an
 existing object.

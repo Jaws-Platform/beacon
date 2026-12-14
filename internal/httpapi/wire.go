@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Jaws-Platform/contract/pipeline"
+
 	"github.com/Jaws-Platform/beacon/internal/canonical"
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
@@ -40,6 +42,12 @@ type Operation struct {
 
 type OperationList struct {
 	Operations []Operation `json:"operations" nullable:"false"`
+}
+
+// ProjectList is the private profile's list.
+type ProjectList struct {
+	OperationList
+	Releases []Release `json:"releases,omitempty" doc:"Releases that Beacon runs. Present when the project has any."`
 }
 
 type Event struct {
@@ -238,7 +246,8 @@ func decodePublication(f fields) (control.Submission, error) {
 	requestID, okID := f.match("request_id", operation.Label)
 	digest, okDigest := f.match("digest", operation.Digest)
 	var publication fields
-	if !f.only("request_id", "digest", "publication") || !okID || !okDigest ||
+	_, hasPipeline := f["pipeline"]
+	if !(f.only("request_id", "digest", "publication") || f.only("request_id", "digest", "publication", "pipeline")) || !okID || !okDigest ||
 		json.Unmarshal(f["publication"], &publication) != nil || publication == nil {
 		return control.Submission{}, bad
 	}
@@ -258,9 +267,17 @@ func decodePublication(f fields) (control.Submission, error) {
 	if !okRevision {
 		revision = unmatchable
 	}
-	return control.Submission{RequestID: requestID, Digest: digest, Publication: &operation.Publication{
+	submission := control.Submission{RequestID: requestID, Digest: digest, Publication: &operation.Publication{
 		SourceRepository: repository, Deployment: deployment, PolicyRevision: revision, EvidenceDigest: evidence,
-	}}, nil
+	}}
+	if hasPipeline {
+		written, err := pipeline.DecodeProject(f["pipeline"])
+		if err != nil {
+			return control.Submission{}, invalid("invalid_pipeline")
+		}
+		submission.Pipeline = &written
+	}
+	return submission, nil
 }
 
 func decodeEnvelope(f fields) (operation.Envelope, error) {

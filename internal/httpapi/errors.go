@@ -1,19 +1,35 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
+	"github.com/Jaws-Platform/beacon/internal/release"
 )
 
 // Error is the v1 error body: a status and {"error":"code"}. Clients match
 // on the code, so every failure, including the framework's own, takes this shape.
 type Error struct {
 	status int
-	Code   string `json:"error"`
+	Code   string         `json:"error"`
+	detail map[string]any // members that a few refusals add
+}
+
+// MarshalJSON writes the code first, and then any added members.
+func (e *Error) MarshalJSON() ([]byte, error) {
+	body, err := json.Marshal(map[string]string{"error": e.Code})
+	if err != nil || len(e.detail) == 0 {
+		return body, err
+	}
+	more, err := json.Marshal(e.detail)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(body[:len(body)-1], ','), more[1:]...), nil
 }
 
 func (e *Error) Error() string  { return e.Code }
@@ -29,11 +45,11 @@ var statusOf = map[operation.Kind]int{
 }
 
 var (
-	errRoute = &Error{http.StatusNotFound, "route_not_found"}
-	errBody  = &Error{http.StatusBadRequest, "invalid_json_body"}
+	errRoute = &Error{status: http.StatusNotFound, Code: "route_not_found"}
+	errBody  = &Error{status: http.StatusBadRequest, Code: "invalid_json_body"}
 )
 
-func invalid(code string) error { return &Error{http.StatusBadRequest, code} }
+func invalid(code string) error { return &Error{status: http.StatusBadRequest, Code: code} }
 
 // toAPIError maps a use case failure. Anything that is not a deliberate
 // refusal is reported as a database error, as it always has been, and is
@@ -45,9 +61,14 @@ func toAPIError(err error) (*Error, error) {
 	}
 	var refusal *operation.Error
 	if errors.As(err, &refusal) {
-		return &Error{statusOf[refusal.Kind], refusal.Code}, nil
+		var detailed *release.Refusal
+		refused := &Error{status: statusOf[refusal.Kind], Code: refusal.Code}
+		if errors.As(err, &detailed) {
+			refused.detail = detailed.Detail
+		}
+		return refused, nil
 	}
-	return &Error{http.StatusInternalServerError, "database_error"}, err
+	return &Error{status: http.StatusInternalServerError, Code: "database_error"}, err
 }
 
 func init() {
@@ -55,7 +76,7 @@ func init() {
 	// errors) through this hook. Keep them in the v1 shape.
 	huma.NewError = func(status int, _ string, _ ...error) huma.StatusError {
 		if status >= 500 {
-			return &Error{http.StatusInternalServerError, "internal_error"}
+			return &Error{status: http.StatusInternalServerError, Code: "internal_error"}
 		}
 		if status == http.StatusNotFound {
 			return errRoute

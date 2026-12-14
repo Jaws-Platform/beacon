@@ -334,7 +334,40 @@
         ],
         "type": "object"
       },
-      "OperationList": {
+      "PipelineBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "type": "string"
+          },
+          "dockerfile": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PipelineStage": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "type": "string"
+          },
+          "check": {
+            "type": "string"
+          },
+          "healthy_for": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ProjectList": {
         "additionalProperties": false,
         "properties": {
           "operations": {
@@ -342,6 +375,16 @@
               "$ref": "#/components/schemas/Operation"
             },
             "type": "array"
+          },
+          "releases": {
+            "description": "Releases that Beacon runs. Present when the project has any.",
+            "items": {
+              "$ref": "#/components/schemas/Release"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -547,6 +590,454 @@
         ],
         "type": "object"
       },
+      "Release": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "description": "What a person could do now: approve, cancel or retry.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deployment": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "enrollment": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/ResolvedPipeline"
+          },
+          "pipeline_digest": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "publication": {
+            "$ref": "#/components/schemas/Publication"
+          },
+          "reason": {
+            "description": "Why the release waits, is held, goes back or ended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseStage"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "waiting",
+              "held",
+              "completed",
+              "failed",
+              "cancelled",
+              "superseded"
+            ],
+            "type": "string"
+          },
+          "step": {
+            "enum": [
+              "prepare",
+              "approval",
+              "deploy",
+              "check",
+              "healthy",
+              "restore"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "operation_id",
+          "request_id",
+          "digest",
+          "status",
+          "deployment",
+          "reason",
+          "stage",
+          "step",
+          "created_at",
+          "pipeline",
+          "pipeline_digest",
+          "enrollment",
+          "stages",
+          "actions",
+          "publication"
+        ],
+        "type": "object"
+      },
+      "ReleaseApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "payload": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "ReleaseCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "evidence_digest": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason",
+          "command_id",
+          "evidence_digest"
+        ],
+        "type": "object"
+      },
+      "ReleaseClaimRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enrollment": {
+            "description": "Digest of the Worker's configuration.",
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enrollment"
+        ],
+        "type": "object"
+      },
+      "ReleaseHost": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "running_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "revision",
+          "attempt",
+          "image",
+          "running_seconds",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "ReleaseInstruction": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/ReleaseApproval"
+          },
+          "attempt": {
+            "type": "string"
+          },
+          "claim_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deploy_attempt": {
+            "type": "string"
+          },
+          "deployment": {
+            "type": "string"
+          },
+          "enrollment": {
+            "type": "string"
+          },
+          "expected_revision": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "pipeline": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "replaces_image": {
+            "type": "string"
+          },
+          "replaces_revision": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "project",
+          "deployment",
+          "operation_id",
+          "claim_version",
+          "action",
+          "stage",
+          "attempt",
+          "deploy_attempt",
+          "image",
+          "expected_revision",
+          "replaces_image",
+          "replaces_revision",
+          "pipeline",
+          "enrollment",
+          "approval"
+        ],
+        "type": "object"
+      },
+      "ReleaseReportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "type": "string"
+          },
+          "check": {
+            "$ref": "#/components/schemas/ReleaseCheck"
+          },
+          "claim_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "host": {
+            "$ref": "#/components/schemas/ReleaseHost"
+          },
+          "refused": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "claim_version",
+          "attempt",
+          "sent",
+          "refused",
+          "host",
+          "check"
+        ],
+        "type": "object"
+      },
+      "ReleaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/WrittenPipeline",
+            "description": "The pipeline the project wrote out, in the contract's normalized form."
+          },
+          "publication": {
+            "$ref": "#/components/schemas/Publication"
+          },
+          "request_id": {
+            "description": "Stable idempotency key.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "digest",
+          "publication",
+          "pipeline"
+        ],
+        "type": "object"
+      },
+      "ReleaseStage": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "healthy_seconds": {
+            "description": "How much of the healthy period has passed, by the host's count.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "host": {
+            "$ref": "#/components/schemas/ReleaseHost",
+            "description": "What the stage's host last answered, before anything was sent to it. Null before its first answer."
+          },
+          "name": {
+            "type": "string"
+          },
+          "replaces_image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replaces_revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "restores": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "description": "The host's name for the container this release deployed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "active",
+              "passed",
+              "ended"
+            ],
+            "type": "string"
+          },
+          "was_stopped": {
+            "description": "Nothing ran in the stage before this release.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "attempt",
+          "replaces_image",
+          "replaces_revision",
+          "was_stopped",
+          "revision",
+          "restores",
+          "healthy_seconds",
+          "required_seconds",
+          "host"
+        ],
+        "type": "object"
+      },
+      "ResolvedPipeline": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/PipelineBuild"
+          },
+          "deployment": {
+            "type": "string"
+          },
+          "pipeline": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "stage": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineStage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "template": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "project",
+          "deployment",
+          "pipeline",
+          "template",
+          "stage"
+        ],
+        "type": "object"
+      },
       "SSMReportRequest": {
         "additionalProperties": false,
         "properties": {
@@ -616,6 +1107,31 @@
           "binding_digest",
           "worker_arn",
           "worker_role_id"
+        ],
+        "type": "object"
+      },
+      "WrittenPipeline": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/PipelineBuild"
+          },
+          "pipeline": {
+            "type": "string"
+          },
+          "stage": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineStage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pipeline",
+          "stage"
         ],
         "type": "object"
       }
@@ -706,7 +1222,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationList"
+                  "$ref": "#/components/schemas/ProjectList"
                 }
               }
             },
@@ -756,7 +1272,7 @@
         "x-jaws-role": "reader"
       },
       "post": {
-        "description": "The image is identified by its immutable digest. Returns 201 when the request ID is new and 200 with the original operation when the same intent is replayed. A different digest or publication under the same request ID is a 409 and changes nothing. A project with enrolled CI publishers accepts only the publication form from its publisher role.",
+        "description": "The image is identified by its immutable digest. Returns 201 when the request ID is new and 200 with the original operation when the same intent is replayed. A different digest or publication under the same request ID is a 409 and changes nothing. A project with enrolled CI publishers accepts only the publication form from its publisher role. A deployment whose releases Beacon runs also needs the pipeline that the project wrote out. It is refused with pipeline_does_not_fit and every problem, or with release_open and the release that holds the deployment. A release that waits for an approval is superseded.",
         "operationId": "submit-operation",
         "parameters": [
           {
@@ -780,6 +1296,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/PublicationRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReleaseRequest"
                   }
                 ]
               }
@@ -793,7 +1312,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Operation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Operation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  ]
                 }
               }
             },
@@ -803,7 +1329,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Operation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Operation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  ]
                 }
               }
             },
@@ -905,7 +1438,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Operation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Operation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  ]
                 }
               }
             },
@@ -1458,7 +1998,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Operation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Operation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  ]
                 }
               }
             },
@@ -1468,7 +2015,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Operation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Operation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Release"
+                    }
+                  ]
                 }
               }
             },
@@ -1540,7 +2094,7 @@
     },
     "/v1/projects/{project}/operations/{operation_id}/claim": {
       "post": {
-        "description": "Returns 200 with a leased claim, or an empty 204 when no work is available to this Worker. General dispatch is paused: without an enrolled route the project's Worker receives 409 dispatch_paused. An enrolled SSM Worker sends {} and an enrolled promotion Worker sends {\"promotion\":true} on the same path. Workers decode the claim strictly.",
+        "description": "Returns 200 with a leased claim, or an empty 204 when no work is available to this Worker. General dispatch is paused: without an enrolled route the project's Worker receives 409 dispatch_paused. An enrolled SSM Worker sends {} and an enrolled promotion Worker sends {\"promotion\":true} on the same path. Workers decode the claim strictly. The Worker of a project whose releases Beacon runs names its enrollment and gets one instruction.",
         "operationId": "claim-operation",
         "parameters": [
           {
@@ -1574,6 +2128,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/PromotionClaimRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReleaseClaimRequest"
                   }
                 ]
               }
@@ -1593,6 +2150,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PromotionClaim"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ReleaseInstruction"
                     }
                   ]
                 }
@@ -1750,7 +2310,7 @@
     },
     "/v1/projects/{project}/operations/{operation_id}/report": {
       "post": {
-        "description": "An accepted report is an empty 204. A stale or mismatched report is a 409 and advances nothing. General dispatch is paused: without an enrolled route the project's Worker receives 409 dispatch_paused. The SSM form carries the offline gate receipt; the promotion form names the phase outcome.",
+        "description": "An accepted report is an empty 204. A stale or mismatched report is a 409 and advances nothing. General dispatch is paused: without an enrolled route the project's Worker receives 409 dispatch_paused. A Worker of such a project reports what its host answered. The SSM form carries the offline gate receipt; the promotion form names the phase outcome.",
         "operationId": "report-operation",
         "parameters": [
           {
@@ -1784,6 +2344,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/PromotionReportRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReleaseReportRequest"
                   }
                 ]
               }
@@ -1858,6 +2421,118 @@
           "private"
         ],
         "x-jaws-role": "worker"
+      }
+    },
+    "/v1/projects/{project}/operations/{operation_id}/retry": {
+      "post": {
+        "description": "Continues a release that is held, from the step that held it. A stage with nothing running gets a new restore. Refused with not_held, or with enrollment_changed when its targets belong to an earlier enrollment. The route exists for projects whose releases Beacon runs.",
+        "operationId": "retry-release",
+        "parameters": [
+          {
+            "description": "Enrolled project label.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "Enrolled project label.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operation UUID returned by admission.",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "description": "Operation UUID returned by admission.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Release"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "proxyCertificate": [],
+            "proxyPrincipal": []
+          }
+        ],
+        "summary": "Retry a held release",
+        "x-jaws-exposure": [
+          "private"
+        ],
+        "x-jaws-role": "canceller"
       }
     }
   }
