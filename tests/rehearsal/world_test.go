@@ -185,6 +185,7 @@ type world struct {
 	proxy     testkit.Identity
 	mu        sync.Mutex
 	started   []string
+	began     time.Time
 }
 
 var stages = map[string]struct{ account, instance string }{
@@ -223,7 +224,7 @@ func newWorld(t *testing.T, s setup) *world {
 	}
 	random := make([]byte, 4)
 	_, _ = rand.Read(random)
-	w := &world{t: t, id: "jaws-rehearsal-" + hex.EncodeToString(random), dir: t.TempDir(), authority: testkit.NewAuthority(t)}
+	w := &world{t: t, id: "jaws-rehearsal-" + hex.EncodeToString(random), dir: t.TempDir(), authority: testkit.NewAuthority(t), began: time.Now()}
 	_, w.key, _ = ed25519.GenerateKey(rand.Reader)
 	w.origin, w.proxy = w.authority.Server(originHost), w.authority.Client("proxy")
 	for _, folder := range []string{"faults", "log", "project"} {
@@ -329,6 +330,12 @@ func (w *world) remove() {
 			_ = os.WriteFile(filepath.Join(kept, "aws.jsonl"), raw, 0o644)
 		}
 		w.t.Logf("the logs are in tests/rehearsal/%s", kept)
+		// Go's own clock stands still while the computer sleeps. The programs'
+		// limits do not, so they end a release that nobody could answer.
+		now := time.Now()
+		if asleep := now.Round(0).Sub(w.began.Round(0)) - now.Sub(w.began); asleep > 5*time.Second {
+			w.t.Logf("the computer slept for %s in this scenario, which may be all that failed it: run it again", asleep.Round(time.Second))
+		}
 	}
 	for _, name := range w.started {
 		command("", "rm", "--force", "--volumes", w.id+"-"+name)

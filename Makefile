@@ -31,10 +31,11 @@ acceptance: image postgres-image fixture-image
 	$(GO) test -tags image -count=1 ./tests/image/
 
 # The released programs of every component together, against stand-ins for AWS.
-# See tests/rehearsal/README.md.
+# See tests/rehearsal/README.md. A Mac that sleeps would run into their limits.
+rehearsal: AWAKE = $(shell command -v caffeinate >/dev/null && echo caffeinate -is)
 rehearsal:
 	cd tests/rehearsal/standin && python3 -B -m unittest test_aws
-	$(GO) test -tags rehearsal -count=1 -timeout 60m -parallel 10 ./tests/rehearsal/
+	$(AWAKE) $(GO) test -tags rehearsal -count=1 -timeout 60m -parallel 10 ./tests/rehearsal/
 
 # The black-box suite on the Go controller, the last Python controller and
 # the handoff from one to the other.

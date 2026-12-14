@@ -6,7 +6,7 @@ Runs the released programs of a JAWS installation together on one machine, witho
 make rehearsal
 ```
 
-It needs Go, Docker and Python 3. The first run downloads the programs. A run takes about 20 minutes on an ARM machine. The Beacon and Worker images exist for ARM64 only, so any other machine needs emulation. To run one scenario:
+It needs Go, Docker and Python 3. The first run downloads the programs. A run takes about 20 minutes on an ARM machine. The Beacon and Worker images exist for ARM64 only, so any other machine needs emulation. `make` keeps a Mac with a power cable awake: the programs' limits go on while a computer sleeps, and then releases end that should not. To run one scenario:
 
 ```sh
 go test -tags rehearsal ./tests/rehearsal -run 'TestApprovals/used_again' -v
