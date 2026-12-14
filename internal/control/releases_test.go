@@ -425,6 +425,28 @@ func TestWhoMayDoWhat(t *testing.T) {
 	}
 }
 
+func TestAPublisherActsForItsOwnDeploymentsOnly(t *testing.T) {
+	e := newEngine(t)
+	ctx := context.Background()
+	const second = "AROAABCDEFGHIJKLMN90"
+	if _, _, err := e.weather().Submit(ctx, control.Grant{Project: "weather", Actor: second + ":ci", Publisher: true}, e.submission("ci-1", "b")); code(err) != "registry_not_enrolled" {
+		t.Errorf("another publisher of the project submitted: %v", err)
+	}
+	// It reads releases, and no older operation.
+	old, _, _, err := e.Projects["weather"].Submit(ctx, operation.Intent{RequestID: "old", Digest: digest("a"), Publication: &publication})
+	ok(t, err)
+	grant, err := e.grant(publisherRole, control.ActionLookup, old.OperationID)
+	ok(t, err)
+	if _, _, err := e.Private.Lookup(ctx, grant, old.OperationID); code(err) != "operation_not_found" {
+		t.Errorf("a publisher read an older operation: %v", err)
+	}
+	// A project without releases keeps its rules: its publisher reads nothing.
+	delete(e.Releases, "weather")
+	if _, err := e.grant(publisherRole, control.ActionLookup, old.OperationID); code(err) != "forbidden" {
+		t.Errorf("a publisher may read in a project without releases: %v", err)
+	}
+}
+
 func TestStartupReconciles(t *testing.T) {
 	e := newEngine(t)
 	ctx := context.Background()

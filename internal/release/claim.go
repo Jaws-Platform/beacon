@@ -28,16 +28,20 @@ var actions = map[Step]string{
 // repeated until the host settles: the Worker looks first, and sends only what
 // the host has not begun or has stopped waiting for.
 type Instruction struct {
-	Schema           string             `json:"schema"`
-	Project          string             `json:"project"`
-	Deployment       string             `json:"deployment"`
-	OperationID      string             `json:"operation_id"`
-	ClaimVersion     int64              `json:"claim_version"`
-	Action           string             `json:"action"`
-	Stage            string             `json:"stage"`
-	Attempt          string             `json:"attempt"`        // the one to name to the host
-	DeployAttempt    string             `json:"deploy_attempt"` // the one an approval names
-	Image            string             `json:"image"`          // digest to run
+	Schema        string `json:"schema"`
+	Project       string `json:"project"`
+	Deployment    string `json:"deployment"`
+	OperationID   string `json:"operation_id"`
+	ClaimVersion  int64  `json:"claim_version"`
+	Action        string `json:"action"`
+	Stage         string `json:"stage"`
+	Attempt       string `json:"attempt"`        // the one to name to the host
+	DeployAttempt string `json:"deploy_attempt"` // the one an approval names
+	Image         string `json:"image"`          // digest to run
+	// ExpectedRevision is what the attempt replaces. An attempt that was
+	// interrupted is only continued with the revision it began with, and the
+	// host does not say which that was.
+	ExpectedRevision string             `json:"expected_revision"`
 	ReplacesImage    string             `json:"replaces_image"`
 	ReplacesRevision string             `json:"replaces_revision"`
 	Pipeline         string             `json:"pipeline"`
@@ -67,15 +71,16 @@ func DecideClaim(s State, enrollment string, now time.Time) (State, *Instruction
 	next := s.clone()
 	next.Due = now.Add(Lease)
 	next.Claim = Claim{Version: s.Claim.Version + 1, Action: actions[s.Step], Until: next.Due}
+	next.stage().Unanswered = true
 	stage := next.Stages[next.At]
 	instruction := &Instruction{
 		Schema: InstructionSchema, Project: s.Project, Deployment: s.Deployment, OperationID: s.ID, ClaimVersion: next.Claim.Version,
-		Action: next.Claim.Action, Stage: stage.Name, Attempt: next.attempt(), DeployAttempt: stage.Attempt, Image: s.Image,
+		Action: next.Claim.Action, Stage: stage.Name, Attempt: next.attempt(), DeployAttempt: stage.Attempt, Image: s.Image, ExpectedRevision: stage.ReplacesRevision,
 		ReplacesImage: stage.ReplacesImage, ReplacesRevision: stage.ReplacesRevision, Pipeline: s.Digest, Enrollment: s.Enrollment,
 		Approval: stage.Approval,
 	}
 	if s.Step == Restore {
-		instruction.Image = stage.ReplacesImage
+		instruction.Image, instruction.ExpectedRevision = stage.ReplacesImage, stage.HostRevision
 	}
 	return next, instruction, nil
 }

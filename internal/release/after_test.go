@@ -43,6 +43,7 @@ func TestAfterADeploy(t *testing.T) {
 		{"check passed", 0, RunCheck, Report{Host: running(5), Check: passed}, Running, Prepare, "", "check_passed stage_passed"},
 		{"check failed", 0, RunCheck, Report{Host: running(5), Check: failed}, Running, Restore, CheckFailed, "check_failed restoring"},
 		{"stopped before its check", 0, RunCheck, Report{Host: gone}, Running, Restore, ContainerStopped, "restoring"},
+		{"a check, then its healthy period", 2, RunCheck, Report{Host: running(5), Check: passed}, Running, Healthy, "", "check_passed"},
 		{"another container", 0, RunCheck, Report{Host: other}, Held, RunCheck, TargetChanged, "held"},
 		{"the worker saw another container", 0, RunCheck, Report{Refused: TargetChanged}, Held, RunCheck, TargetChanged, "held"},
 		{"no verdict", 0, RunCheck, Report{Host: running(5)}, Running, RunCheck, "", ""},
@@ -54,7 +55,12 @@ func TestAfterADeploy(t *testing.T) {
 		{"replaced and stopped", 1, Healthy, Report{Host: otherGone}, Held, Healthy, TargetChanged, "held"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			next, events := report(t, deployedAt(t, tc.stage, tc.step), start, tc.r)
+			s := deployedAt(t, tc.stage%2, tc.step)
+			if tc.stage == 2 { // dev, with a healthy period too
+				tc.stage = 0
+				s.Pipeline.Stages = []pipeline.Stage{{Name: "dev", Check: "image", HealthyFor: "5m"}, s.Pipeline.Stages[1]}
+			}
+			next, events := report(t, s, start, tc.r)
 			reason := next.Reason
 			if next.Step == Restore {
 				if next.Ending.Status != Failed || reason != "" || next.Stages[tc.stage].Restores != 1 || !next.Due.Equal(start.Add(time.Second)) {
@@ -84,6 +90,14 @@ func TestNoAnswerAfterADeploy(t *testing.T) {
 				t.Errorf("%s in %s: %+v %v", name, step, next, types(events))
 			}
 		}
+	}
+}
+
+// A host that runs but never gives a verdict must end in a hold.
+func TestACheckWithoutAVerdictIsNoAnswer(t *testing.T) {
+	next, _ := report(t, deployedAt(t, 0, RunCheck), start, Report{Host: running(5)})
+	if next.Step != RunCheck || !next.AnsweredAt.Equal(start) {
+		t.Fatalf("%+v", next)
 	}
 }
 
@@ -137,8 +151,10 @@ func TestRestore(t *testing.T) {
 	}{
 		{"back", Report{Host: host(HostReady, "rev-back", restore, digest("a"), "ready")}, Failed, ContainerRestarted, 1, 0, true, "restored failed"},
 		{"back, and stopped at once", Report{Host: host(HostStopped, "rev-back", restore, digest("a"), "ready")}, Held, TargetDown, 1, 0, true, "held"},
+		{"someone else's container", Report{Host: host(HostReady, "rev-z", "z", digest("d"), "ready")}, Held, TargetChanged, 1, 0, true, "held"},
 		{"it did not start", Report{Host: host(HostStopped, "rev-back", restore, digest("a"), "failed")}, Held, TargetDown, 1, 0, true, "held"},
 		{"it could not begin", Report{Host: host(HostReady, newRevision, attemptA, digest("b"), "failed")}, Running, "", 2, time.Minute, true, "restore_not_begun"},
+		{"it could not begin over a crashed container", Report{Host: host(HostStopped, newRevision, attemptA, digest("b"), "failed")}, Running, "", 2, time.Minute, true, "restore_not_begun"},
 		{"the host moved on", Report{Host: host(HostReady, newRevision, attemptA, digest("b"), "rejected")}, Running, "", 2, 0, true, "restore_not_begun"},
 		{"not ours", Report{Refused: NotOurs}, Held, TargetChanged, 1, 0, true, "held"},
 		{"sent", Report{Sent: true, Host: running(2)}, Running, "", 1, 10 * time.Second, true, ""},
@@ -178,6 +194,54 @@ func TestARestoreThatNeverBeginsIsHeld(t *testing.T) {
 	if s.Reason != RestoreFailed || s.Stages[1].Restores < 9 {
 		t.Fatalf("%+v", s)
 	}
+}
+
+func TestARestoreThatNeverBeginsOverACrashIsDown(t *testing.T) {
+	s := restoring(t)
+	for s.Status == Running {
+		s, _ = report(t, s, s.Due, Report{Host: host(HostStopped, newRevision, attemptA, digest("b"), "failed")})
+	}
+	if s.Reason != TargetDown || s.Stages[1].Restores < 9 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// While an attempt is open, a host does not say which revision it began with,
+// and it refuses the same attempt with another one.
+func TestARestoreIsSentAgainAsItBegan(t *testing.T) {
+	s := restoring(t)
+	s, first := claim(t, s, s.Due)
+	if first.ExpectedRevision != newRevision {
+		t.Fatalf("over %q", first.ExpectedRevision)
+	}
+	lease := s.Claim.Until // The report of the first Apply is lost.
+	for _, h := range []*Host{host(HostUncertain, "", "", "", "open"), host(HostBusy, "", "", "", ""), nil} {
+		var again *Instruction
+		s, again = claim(t, s, later(s.Due, lease))
+		if again.ExpectedRevision != newRevision || again.Attempt != first.Attempt {
+			t.Fatalf("%+v", again)
+		}
+		var err error
+		if s, _, err = DecideReport(s, Report{ClaimVersion: again.ClaimVersion, Attempt: again.Attempt, Sent: true, Host: h}, inputs(s.Claim.Until.Add(-time.Second))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A restore that failed leaves its own revision, and the next one starts over that.
+	next, _ := report(t, s, s.Due, Report{Host: host(HostStopped, "rev-3", first.Attempt, digest("a"), "failed")})
+	next, _, err := DecideRetry(next, owner, next.Since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, retried := claim(t, next, next.Due); retried.ExpectedRevision != "rev-3" || retried.Attempt == first.Attempt {
+		t.Fatalf("%+v", retried)
+	}
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func TestAStageMayHaveNoStepsAfterItsDeploy(t *testing.T) {

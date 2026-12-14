@@ -200,8 +200,8 @@ func TestCancel(t *testing.T) {
 			if code(err) != tc.refuse {
 				t.Fatal(err)
 			}
-			if slices.Contains(s.Actions(), "cancel") != (tc.refuse == "") {
-				t.Fatalf("actions %v", s.Actions())
+			if slices.Contains(s.Actions(start), "cancel") != (tc.refuse == "") {
+				t.Fatalf("actions %v", s.Actions(start))
 			}
 			if tc.refuse != "" {
 				if events != nil || !reflect.DeepEqual(next, s) {
@@ -223,6 +223,70 @@ func TestCancel(t *testing.T) {
 				t.Fatalf("a second cancellation: %v %v", err, types(events))
 			}
 		})
+	}
+}
+
+// A deploy that the host never began can be closed. One that may have begun cannot.
+func TestCancelADeployThatNeverBegan(t *testing.T) {
+	untouched := host(HostReady, oldRevision, "before", digest("a"), "unknown")
+	for _, tc := range []struct {
+		name   string
+		answer *Report // nil when nothing was ever reported
+		leased bool
+		after  time.Duration
+		want   string
+	}{
+		{"never asked", nil, false, 0, "deploy_in_progress"},
+		{"not sent", &Report{Host: untouched}, false, 0, ""},
+		{"not sent, but asked again", &Report{Host: untouched}, true, 0, "deploy_in_progress"},
+		{"just sent", &Report{Host: untouched, Sent: true}, false, 0, "deploy_in_progress"},
+		{"sent long ago and never begun", &Report{Host: untouched, Sent: true}, false, sendWindow, ""},
+		{"open", &Report{Host: host(HostUncertain, "", "", "", "open"), Sent: true}, false, time.Hour, "deploy_in_progress"},
+		{"busy", &Report{Host: host(HostBusy, "", "", "", "")}, false, time.Hour, "deploy_in_progress"},
+		{"silent", &Report{}, false, time.Hour, "deploy_in_progress"},
+	} {
+		for _, held := range []bool{false, true} {
+			s, at := at(t, 1, Deploy), start
+			if tc.answer != nil {
+				s, _ = report(t, s, start, *tc.answer)
+				at = s.AnsweredAt
+			}
+			if tc.leased {
+				s, _ = claim(t, s, s.Due)
+			}
+			if held {
+				s.hold(DeployTimeLimit)
+			}
+			next, events, err := DecideCancel(s, owner, at.Add(tc.after))
+			if code(err) != tc.want || err == nil && (next.Status != Cancelled || types(events) != "cancelled") {
+				t.Errorf("%s, held %v: %v %s", tc.name, held, err, next.Status)
+			}
+		}
+	}
+	// A restore that never begins is the same once it is held.
+	s := restoring(t)
+	s, _ = report(t, s, s.Due, Report{Host: running(2).withOutcome("unknown")})
+	if _, _, err := DecideCancel(s, owner, s.AnsweredAt); code(err) != "restore_in_progress" {
+		t.Error(err)
+	}
+	s.hold(DeployTimeLimit)
+	if next, _, err := DecideCancel(s, owner, s.AnsweredAt); err != nil || next.Status != Cancelled {
+		t.Errorf("%v %+v", err, next)
+	}
+}
+
+func (h *Host) withOutcome(outcome string) *Host { h.Outcome = outcome; return h }
+
+func TestTheLastAnswerIsKept(t *testing.T) {
+	s, _ := report(t, at(t, 1, Deploy), start, Report{Host: host(HostReady, oldRevision, "before", digest("a"), "unknown")})
+	s, _ = report(t, s, s.Due, Report{Host: host(HostBusy, "", "", "", "")})
+	stage := s.Stages[1]
+	if stage.HostRevision != oldRevision || stage.LastHost == nil || stage.LastHost.State != HostBusy {
+		t.Fatalf("%+v", stage)
+	}
+	s, _ = report(t, s, s.Due, Report{})
+	if s.Stages[1].LastHost == nil || s.Stages[1].LastHost.State != HostBusy {
+		t.Fatal("silence erased the last answer")
 	}
 }
 
@@ -248,8 +312,8 @@ func TestRetry(t *testing.T) {
 		if tc.reason == TargetDown && next.Ending.Status != Failed {
 			t.Errorf("a restore that leads nowhere: %+v", next.Ending)
 		}
-		if !slices.Contains(s.Actions(), "retry") {
-			t.Errorf("%s: actions %v", tc.reason, s.Actions())
+		if !slices.Contains(s.Actions(start), "retry") {
+			t.Errorf("%s: actions %v", tc.reason, s.Actions(start))
 		}
 	}
 	s := at(t, 1, Deploy)
@@ -257,13 +321,13 @@ func TestRetry(t *testing.T) {
 		t.Error(err)
 	}
 	s.hold(EnrollmentChanged)
-	if _, _, err := DecideRetry(s, owner, now); code(err) != "enrollment_changed" || slices.Contains(s.Actions(), "retry") {
-		t.Error(err, s.Actions())
+	if _, _, err := DecideRetry(s, owner, now); code(err) != "enrollment_changed" || slices.Contains(s.Actions(start), "retry") {
+		t.Error(err, s.Actions(start))
 	}
-	if got := waiting(t).Actions(); !slices.Equal(got, []string{"approve", "cancel"}) {
+	if got := waiting(t).Actions(start); !slices.Equal(got, []string{"approve", "cancel"}) {
 		t.Error(got)
 	}
-	if got := at(t, 1, Deploy).Actions(); len(got) != 0 {
+	if got := at(t, 1, Deploy).Actions(start); len(got) != 0 {
 		t.Error(got)
 	}
 }

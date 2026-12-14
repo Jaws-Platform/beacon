@@ -99,6 +99,9 @@ func (w *fakeWorker) answer(claimed reply) string {
 			"running_seconds": int(time.Since(host.since).Seconds()), "outcome": outcome}}
 	switch {
 	case (action == "deploy" || action == "restore") && !known:
+		if claimed.text("expected_revision") != host.revision {
+			w.p.t.Fatalf("%s over %s, and the host runs %s", action, claimed.text("expected_revision"), host.revision)
+		}
 		w.serial++
 		host.revision, host.attempt, host.image, host.since = fmt.Sprintf("rev-%d", w.serial), attempt, claimed.text("image"), time.Now()
 		host.outcomes[attempt] = "ready"
@@ -255,6 +258,35 @@ func TestAFailedCheckGoesBackAndLetsTheNextReleaseIn(t *testing.T) {
 	}
 	w.checkFails = false
 	w.until(p.submit("ci-2", "c").text("operation_id"), "waiting")
+}
+
+// A restore whose report is lost, with the controller killed in the middle, is
+// asked for again as the same attempt over the same revision.
+func TestARestoreSurvivesARestart(t *testing.T) {
+	p := newReleases(t)
+	p.start(current())
+	w := newWorker(p)
+	w.checkFails = true
+	id := p.submit("ci-1", "b").text("operation_id")
+	for p.release(id).text("step") != "restore" {
+		w.work(id)
+	}
+	first := w.claim(id)
+	_ = p.process.command.Process.Kill()
+	<-p.process.exited
+	p.process.stopped = true
+	p.start(current())
+	// The lease runs out, as it would three minutes later.
+	p.database.Exec(`UPDATE beacon_release.releases SET due = now(), record = jsonb_set(jsonb_set(record, '{due}', to_jsonb(now() - interval '1 second')), '{claim,until}', to_jsonb(now() - interval '1 second'))`)
+	second := p.expect("POST", weatherBase+"/"+id+"/claim", workerRole, encode(map[string]string{"enrollment": w.enrollment}), 200, "")
+	if first.text("action") != "restore" || second.text("attempt") != first.text("attempt") || second.text("expected_revision") != first.text("expected_revision") || first.text("expected_revision") == "" {
+		t.Fatalf("%s\n%s", first.raw, second.raw)
+	}
+	p.expect("POST", weatherBase+"/"+id+"/report", workerRole, w.answer(first), 409, "stale_claim")
+	p.expect("POST", weatherBase+"/"+id+"/report", workerRole, w.answer(second), 204, "")
+	if failed := w.until(id, "failed"); failed.text("reason") != "check_failed" || w.hosts["dev"].image != digest("a") {
+		t.Fatal(failed.raw)
+	}
 }
 
 func TestANewEnrollmentHoldsTheOpenRelease(t *testing.T) {

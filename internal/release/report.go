@@ -69,6 +69,7 @@ func DecideReport(s State, r Report, in Inputs) (State, []Event, error) {
 	}
 	next := s.clone()
 	next.Claim = Claim{Version: s.Claim.Version}
+	next.remember(r)
 	decide := map[Step]func(*State, Report, Inputs) ([]Event, bool){
 		Prepare: (*State).prepared, Deploy: (*State).deployed, RunCheck: (*State).checked, Healthy: (*State).observed,
 		Restore: (*State).restored,
@@ -78,6 +79,29 @@ func DecideReport(s State, r Report, in Inputs) (State, []Event, error) {
 		return s, nil, operation.ErrInvalid("unexpected_refusal")
 	}
 	return next, events, nil
+}
+
+// remember keeps what the host answered, and whether the attempt was sent.
+func (s *State) remember(r Report) {
+	stage := s.stage()
+	stage.Unanswered = false
+	stage.Sent = stage.Sent || r.Sent
+	if r.Host == nil {
+		return
+	}
+	answer := *r.Host
+	stage.LastHost = &answer
+	if settled(r.Host) {
+		stage.HostRevision = r.Host.Revision
+	}
+}
+
+// untouched reports whether the host settled without ever beginning the
+// current attempt, and can no longer receive it.
+func (s State) untouched(now time.Time) bool {
+	stage := s.Stages[s.At]
+	return !stage.Unanswered && settled(stage.LastHost) && stage.LastHost.Outcome == outcomeUnknown &&
+		(!stage.Sent || now.Sub(s.AnsweredAt) >= sendWindow)
 }
 
 // again asks the same question later. Only a usable answer postpones the limit
@@ -239,6 +263,7 @@ func (s *State) advance(in Inputs) []Event {
 // restore goes back to the image that the stage ran before.
 func (s *State) restore(ending Ending, now time.Time) Event {
 	s.stage().Restores++
+	s.stage().Sent = false
 	s.enter(Restore, now)
 	s.Ending = ending
 	return s.event("restoring", map[string]any{
@@ -339,10 +364,13 @@ func (s *State) restored(r Report, in Inputs) ([]Event, bool) {
 		back := s.event("restored", map[string]any{"image": h.Image, "revision": h.Revision})
 		return append([]Event{back}, s.finish(s.Ending.Status, s.Ending.Reason)...), true
 	case outcomeFailed:
-		if stopped {
-			return s.hold(TargetDown), true
+		if stopped && h.Attempt == s.attempt() {
+			return s.hold(TargetDown), true // It was tried, and did not start.
 		}
 		if in.Now.Sub(s.Since) >= restoreWindow {
+			if stopped {
+				return s.hold(TargetDown), true
+			}
 			return s.hold(RestoreFailed), true
 		}
 		return s.restoreAgain(in.Now, restorePause, h.Outcome), true
@@ -358,6 +386,7 @@ func (s *State) restored(r Report, in Inputs) ([]Event, bool) {
 func (s *State) restoreAgain(now time.Time, after time.Duration, outcome string) []Event {
 	event := s.event("restore_not_begun", map[string]any{"restore_attempt": s.attempt(), "outcome": outcome})
 	s.stage().Restores++
+	s.stage().Sent = false
 	s.again(now, after, true)
 	return []Event{event}
 }

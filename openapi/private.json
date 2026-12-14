@@ -805,6 +805,9 @@
           "enrollment": {
             "type": "string"
           },
+          "expected_revision": {
+            "type": "string"
+          },
           "image": {
             "type": "string"
           },
@@ -841,6 +844,7 @@
           "attempt",
           "deploy_attempt",
           "image",
+          "expected_revision",
           "replaces_image",
           "replaces_revision",
           "pipeline",
@@ -927,6 +931,10 @@
               "null"
             ]
           },
+          "host": {
+            "$ref": "#/components/schemas/ReleaseHost",
+            "description": "What the stage's host last answered, before anything was sent to it. Null before its first answer."
+          },
           "name": {
             "type": "string"
           },
@@ -984,7 +992,8 @@
           "revision",
           "restores",
           "healthy_seconds",
-          "required_seconds"
+          "required_seconds",
+          "host"
         ],
         "type": "object"
       },

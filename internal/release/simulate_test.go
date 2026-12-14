@@ -21,9 +21,9 @@ type container struct {
 }
 
 type change struct {
-	image, mode, outcome string
-	left                 int // passes until it settles
-	wasStopped           bool
+	image, mode, outcome, expected string
+	left                           int // passes until it settles
+	wasStopped                     bool
 }
 
 // modelHost follows the documented states of host adapter v0.5.0: it runs each
@@ -62,8 +62,9 @@ type world struct {
 	hosts    []*modelHost
 	before   []container // what each stage ran before its first Apply
 	approved map[string]bool
-	touched  bool // someone else changed a host, or a person closed a held release
-	calm     bool // no more faults: the release must come to an end
+	happened map[string]bool // "STAGE EVENT"
+	touched  bool            // someone else changed a host, or a person closed a held release
+	calm     bool            // no more faults: the release must come to an end
 	history  []string
 	serial   int
 	last     *Report // for a report that arrives twice
@@ -91,6 +92,9 @@ func (w *world) keep(next State, events []Event) {
 	var back State
 	if err != nil || json.Unmarshal(raw, &back) != nil || !reflect.DeepEqual(back, next) {
 		w.broken("a record does not survive storage: %s", raw)
+	}
+	for _, event := range events {
+		w.happened[fmt.Sprint(event.Detail.(map[string]any)["stage"], " ", event.Type)] = true
 	}
 	if w.release.Open() && !next.Open() {
 		w.ended(next)
@@ -129,15 +133,15 @@ func (w *world) apply(index int, attempt, expected, image, mode string) {
 		w.broken("a restore to an image that the stage did not run before")
 	}
 	if c := h.changes[attempt]; c != nil {
-		if c.image != image || c.mode != mode {
-			w.broken("one attempt was sent with two meanings")
+		if c.image != image || c.mode != mode || c.expected != expected {
+			w.broken("one attempt was sent with two meanings: over %s, then over %s", c.expected, expected)
 		}
 		return // It runs an attempt once, and continues an open one.
 	}
 	if h.open != "" {
 		return
 	}
-	c := &change{image: image, mode: mode, outcome: "open", left: w.random.IntN(4)}
+	c := &change{image: image, mode: mode, expected: expected, outcome: "open", left: w.random.IntN(4)}
 	h.changes[attempt] = c
 	if expected != h.now.revision {
 		c.outcome = "rejected"
@@ -210,7 +214,7 @@ func (w *world) work(i *Instruction) Report {
 		if begun {
 			if r.Host.Outcome == "open" {
 				r.Sent = true
-				w.apply(index, i.Attempt, i.ReplacesRevision, i.Image, "deploy")
+				w.apply(index, i.Attempt, i.ExpectedRevision, i.Image, "deploy")
 			}
 			return r
 		}
@@ -236,7 +240,7 @@ func (w *world) work(i *Instruction) Report {
 			return r
 		}
 		r.Sent = true
-		w.apply(index, i.Attempt, i.ReplacesRevision, i.Image, "deploy")
+		w.apply(index, i.Attempt, i.ExpectedRevision, i.Image, "deploy")
 	case ActionCheck:
 		if r.Host.State == HostReady && r.Host.Attempt == i.Attempt && !w.chance(5) {
 			r.Check = &Check{Outcome: "passed", CommandID: "c", EvidenceDigest: digest("7")}
@@ -248,12 +252,19 @@ func (w *world) work(i *Instruction) Report {
 		if begun && r.Host.Outcome != "open" {
 			return r
 		}
-		if !begun && h.now.attempt != i.DeployAttempt && !pipeline.RestoreOf(h.now.attempt, i.DeployAttempt) && h.now.attempt != "rollback-"+i.DeployAttempt {
-			r.Host, r.Refused = nil, NotOurs
-			return r
+		if !begun {
+			ours := h.now.attempt == i.DeployAttempt || pipeline.RestoreOf(h.now.attempt, i.DeployAttempt) || h.now.attempt == "rollback-"+i.DeployAttempt
+			if !ours && h.now.revision != i.ReplacesRevision {
+				r.Host, r.Refused = nil, NotOurs
+				return r
+			}
+			if h.now.revision != i.ExpectedRevision {
+				return r // Beacon learns the new revision from the answer.
+			}
 		}
+		// An open attempt is sent again as it began. The host does not say how.
 		r.Sent = true
-		w.apply(index, i.Attempt, h.now.revision, i.Image, "restore")
+		w.apply(index, i.Attempt, i.ExpectedRevision, i.Image, "restore")
 	}
 	return r
 }
@@ -317,9 +328,14 @@ func (w *world) accidents() {
 
 func (w *world) ended(s State) {
 	if s.Status == Completed {
-		for _, stage := range s.Stages {
+		for i, stage := range s.Stages {
 			if !stage.Passed {
 				w.broken("completed without stage %s", stage.Name)
+			}
+			// The engine sets Passed itself, so its history has to show the steps.
+			steps := s.Pipeline.Stages[i]
+			if steps.Check != "" && !w.happened[stage.Name+" check_passed"] || steps.HealthyFor != "" && !w.happened[stage.Name+" healthy"] {
+				w.broken("stage %s passed without its check or its healthy period", stage.Name)
 			}
 		}
 		return
@@ -391,7 +407,7 @@ func simulate(t *testing.T, seed uint64) State {
 		t.Fatal(err)
 	}
 	e := Enrollment{Pipeline: "p", Digest: digest("e"), DeploySeconds: map[string]int64{}}
-	w := &world{t: t, random: random, now: start, approved: map[string]bool{}, history: []string{fmt.Sprintf("seed %d: %s", seed, raw)}}
+	w := &world{t: t, random: random, now: start, approved: map[string]bool{}, happened: map[string]bool{}, history: []string{fmt.Sprintf("seed %d: %s", seed, raw)}}
 	for _, stage := range project.Stages {
 		fixed := func(value string) *pipeline.Rule {
 			if value == "" {

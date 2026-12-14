@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/Jaws-Platform/contract/pipeline"
 
@@ -55,6 +56,8 @@ type ReleaseStage struct {
 	Restores         int     `json:"restores"`
 	HealthySeconds   *int64  `json:"healthy_seconds" doc:"How much of the healthy period has passed, by the host's count."`
 	RequiredSeconds  *int64  `json:"required_seconds"`
+	// Host is what a person needs to know before closing a held release.
+	Host *release.Host `json:"host" doc:"What the stage's host last answered, before anything was sent to it. Null before its first answer."`
 }
 
 type ReleaseRequest struct {
@@ -68,7 +71,7 @@ type ReleaseClaimRequest struct {
 	Enrollment string `json:"enrollment" pattern:"^sha256:[a-f0-9]{64}$" doc:"Digest of the Worker's configuration."`
 }
 
-func releaseBody(s release.State) Release {
+func releaseBody(s release.State, now time.Time) Release {
 	reason := s.Reason
 	if s.Status == release.Running && s.Step == release.Restore {
 		reason = s.Ending.Reason
@@ -76,12 +79,12 @@ func releaseBody(s release.State) Release {
 	body := Release{
 		Project: s.Project, OperationID: s.ID, RequestID: s.RequestID, Digest: s.Image, Status: string(s.Status), Deployment: s.Deployment,
 		Reason: text(reason), Stage: s.Stages[s.At].Name, Step: string(s.Step), CreatedAt: canonical.PostgresTime(s.CreatedAt),
-		Pipeline: s.Pipeline, PipelineDigest: s.Digest, Enrollment: s.Enrollment, Actions: s.Actions(), Publication: s.Publication,
+		Pipeline: s.Pipeline, PipelineDigest: s.Digest, Enrollment: s.Enrollment, Actions: s.Actions(now), Publication: s.Publication,
 	}
 	for i, stage := range s.Stages {
 		one := ReleaseStage{
 			Name: stage.Name, State: "pending", Attempt: text(stage.Attempt), ReplacesImage: text(stage.ReplacesImage),
-			ReplacesRevision: text(stage.ReplacesRevision), WasStopped: stage.WasStopped, Revision: text(stage.Revision), Restores: stage.Restores,
+			ReplacesRevision: text(stage.ReplacesRevision), WasStopped: stage.WasStopped, Revision: text(stage.Revision), Restores: stage.Restores, Host: stage.LastHost,
 		}
 		switch {
 		case stage.Passed:
@@ -132,7 +135,7 @@ func (r *registry) decided(ctx context.Context, engine *control.Releases, id str
 	if err != nil {
 		return nil, err
 	}
-	return &operationOutput{Status: http.StatusOK, Body: releaseBody(*s)}, nil
+	return &operationOutput{Status: http.StatusOK, Body: releaseBody(*s, engine.Runtime.Now())}, nil
 }
 
 func (r *registry) retryRoute() {
@@ -196,6 +199,10 @@ func decodeReleaseReport(f fields) (release.Report, error) {
 		return r, bad
 	}
 	if h := r.Host; h != nil {
+		var members fields
+		if json.Unmarshal(f["host"], &members) != nil || !members.only("state", "revision", "attempt", "image", "running_seconds", "outcome") {
+			return r, bad
+		}
 		settled := h.State == release.HostReady || h.State == release.HostStopped
 		named := operation.Label.MatchString(h.Revision) && operation.Label.MatchString(h.Attempt) && operation.Digest.MatchString(h.Image)
 		empty := h.Revision == "" && h.Attempt == "" && h.Image == ""

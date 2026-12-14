@@ -137,7 +137,7 @@ func TestAReleaseOverTheAPI(t *testing.T) {
 		t.Fatalf("%v", accepted)
 	}
 	deploy := work(o, now, id, hostBody("ready", "prod-1", "ATTEMPT", "b", "1", "ready"), "null")
-	if deploy["schema"] != "jaws.step/1" || deploy["action"] != "deploy" || deploy["approval"] == nil || deploy["operation_id"] != waiting["operation_id"] {
+	if deploy["schema"] != "jaws.step/1" || deploy["action"] != "deploy" || deploy["approval"] == nil || deploy["expected_revision"] != "prod-0" || deploy["operation_id"] != waiting["operation_id"] {
 		t.Fatalf("%v", deploy)
 	}
 	work(o, now, id, hostBody("ready", "prod-1", "ATTEMPT", "b", "101", "ready"), "null")
@@ -159,6 +159,9 @@ func TestAReleaseOverTheAPI(t *testing.T) {
 	}
 	o.expect("POST", "weather", id+"/retry", operatorRole, "{}", 409, "not_held")
 	work(o, now, id, hostBody("ready", "prod-3", "ATTEMPT", "a", "1", "ready"), "null")
+	if host := o.expect("GET", "weather", id, operatorRole, "", 200, "")["stages"].([]any)[1].(map[string]any)["host"].(map[string]any); host["state"] != "ready" || host["revision"] != "prod-3" {
+		t.Fatalf("%v", host)
+	}
 	if ended := o.expect("POST", "weather", id+"/cancel", operatorRole, "{}", 200, ""); ended["status"] != "cancelled" || ended["stages"].([]any)[1].(map[string]any)["state"] != "ended" {
 		t.Fatalf("%v", ended)
 	}
@@ -221,6 +224,7 @@ func TestReleaseRefusals(t *testing.T) {
 		"negative seconds":  {`"running_seconds":9`, `"running_seconds":-1`},
 		"ready but nothing": {`"revision":"old"`, `"revision":""`},
 		"unknown verdict":   {`"check":null`, `"check":{"outcome":"maybe","reason":"","command_id":"","evidence_digest":""}`},
+		"no host outcome":   {`,"outcome":"unknown"`, ``},
 		"a host as text":    {`"host":{`, `"host":"x","was":{`},
 	} {
 		bad := strings.Replace(good, change[0], change[1], 1)

@@ -88,7 +88,7 @@ func DecideCancel(s State, actor string, now time.Time) (State, []Event, error) 
 	case Waiting:
 		return cancelled()
 	case Held:
-		if s.Reason == DeployTimeLimit {
+		if s.Reason == DeployTimeLimit && !s.untouched(now) {
 			return s, nil, operation.ErrConflict("deploy_in_progress")
 		}
 		return cancelled()
@@ -105,6 +105,9 @@ func DecideCancel(s State, actor string, now time.Time) (State, []Event, error) 
 				return s, nil, nil
 			}
 			return s, nil, operation.ErrConflict("restore_in_progress")
+		}
+		if s.untouched(now) {
+			return cancelled()
 		}
 		return s, nil, operation.ErrConflict("deploy_in_progress")
 	}
@@ -134,15 +137,15 @@ func DecideRetry(s State, actor string, now time.Time) (State, []Event, error) {
 }
 
 // Actions are what a person could do to the release now.
-func (s State) Actions() []string {
+func (s State) Actions(now time.Time) []string {
 	actions := []string{}
 	if s.Status == Waiting {
 		actions = append(actions, "approve")
 	}
-	if _, events, err := DecideCancel(s, "", s.CreatedAt); err == nil && (len(events) > 0 || s.Open()) {
+	if _, events, err := DecideCancel(s, "", now); err == nil && (len(events) > 0 || s.Open()) {
 		actions = append(actions, "cancel")
 	}
-	if _, _, err := DecideRetry(s, "", s.CreatedAt); err == nil {
+	if _, _, err := DecideRetry(s, "", now); err == nil {
 		actions = append(actions, "retry")
 	}
 	return actions

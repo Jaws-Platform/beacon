@@ -242,7 +242,7 @@ func (r *registry) operations() {
 			if err != nil {
 				return nil, err
 			}
-			return &operationOutput{Status: createdStatus(created), Body: releaseBody(s)}, nil
+			return &operationOutput{Status: createdStatus(created), Body: releaseBody(s, engine.Runtime.Now())}, nil
 		}
 		state, publication, created, err := r.service.Submit(ctx, grant, submission)
 		if err != nil {
@@ -281,7 +281,7 @@ func (r *registry) operations() {
 				return nil, err
 			}
 			for _, s := range releases {
-				list.Releases = append(list.Releases, releaseBody(s))
+				list.Releases = append(list.Releases, releaseBody(s, engine.Runtime.Now()))
 			}
 		}
 		return &listOutput{list}, nil
@@ -298,11 +298,11 @@ func (r *registry) operations() {
 		description: "The operation keeps its own status. When a promotion has started, the promotion object " +
 			"summarizes its latest journal entry and identifies the approval and retry inputs by digest only.",
 	}, func(ctx context.Context, in *operationInput) (*operationOutput, error) {
-		if _, found, err := r.release(ctx, in.OperationID); err != nil || found != nil {
+		if engine, found, err := r.release(ctx, in.OperationID); err != nil || found != nil {
 			if err != nil {
 				return nil, err
 			}
-			return &operationOutput{Status: http.StatusOK, Body: releaseBody(*found)}, nil
+			return &operationOutput{Status: http.StatusOK, Body: releaseBody(*found, engine.Runtime.Now())}, nil
 		}
 		state, summary, err := r.service.Lookup(ctx, granted(ctx), in.OperationID)
 		if err != nil {

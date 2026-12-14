@@ -72,7 +72,7 @@ func TestClaimLeasesOneInstruction(t *testing.T) {
 	leased, got := claim(t, s, start)
 	want := &Instruction{Schema: "jaws.step/1", Project: "weather", Deployment: "release", OperationID: releaseID, ClaimVersion: 1,
 		Action: ActionDeploy, Stage: "prod", Attempt: attemptA, DeployAttempt: attemptA, Image: digest("b"),
-		ReplacesImage: digest("a"), ReplacesRevision: oldRevision, Pipeline: s.Digest, Enrollment: digest("e"), Approval: s.Stages[1].Approval}
+		ReplacesImage: digest("a"), ReplacesRevision: oldRevision, ExpectedRevision: oldRevision, Pipeline: s.Digest, Enrollment: digest("e"), Approval: s.Stages[1].Approval}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}

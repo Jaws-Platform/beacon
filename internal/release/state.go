@@ -70,6 +70,10 @@ const (
 	restoreWindow = 10 * time.Minute
 	unansweredMax = 10 * time.Minute
 	imageMax      = time.Hour
+
+	// sendWindow is how long after the last Apply a host that does not know the
+	// attempt can still receive it. The Worker gives Run Command 60 seconds.
+	sendWindow = 5 * time.Minute
 )
 
 // State is one release, stored whole.
@@ -106,12 +110,20 @@ type Stage struct {
 	ReplacesRevision string             `json:"replaces_revision,omitempty"`
 	WasStopped       bool               `json:"was_stopped,omitempty"`
 	Approval         *pipeline.Envelope `json:"approval,omitempty"`
-	Started          bool               `json:"started,omitempty"`  // Apply was sent
-	Revision         string             `json:"revision,omitempty"` // ours, once ready
-	HealthyFrom      *int64             `json:"healthy_from,omitempty"`
-	HealthyLast      int64              `json:"healthy_last,omitempty"`
-	Restores         int                `json:"restores,omitempty"`
-	Passed           bool               `json:"passed,omitempty"`
+	Started          bool               `json:"started,omitempty"` // Apply was sent
+	// What the host last answered, and the revision it last named. While an
+	// attempt is open the host names none.
+	LastHost     *Host  `json:"last_host,omitempty"`
+	HostRevision string `json:"host_revision,omitempty"`
+	// Whether the current attempt was sent, and whether an instruction is out
+	// whose report never came. Both decide if the host can still be untouched.
+	Sent        bool   `json:"sent,omitempty"`
+	Unanswered  bool   `json:"unanswered,omitempty"`
+	Revision    string `json:"revision,omitempty"` // ours, once ready
+	HealthyFrom *int64 `json:"healthy_from,omitempty"`
+	HealthyLast int64  `json:"healthy_last,omitempty"`
+	Restores    int    `json:"restores,omitempty"`
+	Passed      bool   `json:"passed,omitempty"`
 }
 
 // Ending is the result a restore leads to.
