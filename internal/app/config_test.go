@@ -183,8 +183,8 @@ func TestModeSelection(t *testing.T) {
 	for mode, want := range map[string]string{
 		unset: "RELEASE_TABLE is required", "dynamodb": "RELEASE_TABLE is required", "local-api": "BEACON_PORT is required",
 		"private-api-paused": "Private Beacon requires BEACON_DISPATCH_ENABLED=false",
-		"private-api":        "BEACON_MODE must be dynamodb, local-api, or private-api-paused",
-		"":                   "BEACON_MODE must be dynamodb, local-api, or private-api-paused",
+		"private-api":        "BEACON_MODE must be dynamodb, local-api, private-api-paused, or private-gpu",
+		"":                   "BEACON_MODE must be dynamodb, local-api, private-api-paused, or private-gpu",
 	} {
 		if err := Run(context.Background(), with(Environment{}, "BEACON_MODE", mode), log); err == nil || err.Error() != want {
 			t.Errorf("mode %q = %v, want %s", mode, err, want)

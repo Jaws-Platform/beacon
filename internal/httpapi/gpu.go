@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
@@ -18,7 +19,9 @@ import (
 // GPUOptions is a separate opt-in v1 profile. Existing release listeners
 // have no GPU credentials, provider adapters or synthetic approval roots.
 type GPUOptions struct {
-	Service      control.GPU
+	Service control.GPU
+	// Peer resolves only a verified leaf certificate on the private listener.
+	Peer         func(project, action, fingerprint string) (string, error)
 	Authenticate func(context.Context, string, string) (string, error)
 	Open         func(context.Context, string, gpu.Object) (io.ReadCloser, error)
 }
@@ -91,8 +94,8 @@ func gpuDocument() ([]byte, error) {
 		"openapi":    "3.1.0",
 		"info":       obj{"title": "JAWS Beacon managed GPU (isolated listener)", "version": "1"},
 		"paths":      paths,
-		"components": obj{"schemas": schemas.Map(), "securitySchemes": obj{"identity": obj{"type": "http", "scheme": "bearer"}}},
-		"security":   []obj{{"identity": []string{}}},
+		"components": obj{"schemas": schemas.Map(), "securitySchemes": obj{"identity": obj{"type": "http", "scheme": "bearer", "description": "Loopback only"}, "private": obj{"type": "mutualTLS", "description": "Private GPU listener only"}}},
+		"security":   []obj{{"identity": []string{}}, {"private": []string{}}},
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
 	return append(b, '\n'), err
@@ -104,12 +107,22 @@ func NewGPU(o GPUOptions) http.Handler {
 		mux.HandleFunc(rt.method+" "+rt.path, func(w http.ResponseWriter, r *http.Request) {
 			project, id := r.PathValue("project"), r.PathValue("operation_id")
 			auth := r.Header.Values("Authorization")
-			if r.Method != rt.method || len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") ||
+			if r.Method != rt.method ||
 				r.Header.Get("Accept") != gpu.Media || !gpu.Label.MatchString(project) || id != "" && !operation.UUID.MatchString(id) {
 				writeJSONError(w, &Error{403, "invalid_gpu_request"})
 				return
 			}
-			actor, err := o.Authenticate(r.Context(), project, strings.TrimPrefix(auth[0], "Bearer "))
+			var actor string
+			var err error
+			switch {
+			case o.Peer != nil && len(auth) == 0 && r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && len(r.TLS.VerifiedChains[0]) > 0:
+				leaf := r.TLS.VerifiedChains[0][0]
+				if time.Now().Before(leaf.NotAfter) {
+					actor, err = o.Peer(project, rt.action, gpu.Sum(leaf.Raw))
+				}
+			case o.Peer == nil && o.Authenticate != nil && len(auth) == 1 && strings.HasPrefix(auth[0], "Bearer "):
+				actor, err = o.Authenticate(r.Context(), project, strings.TrimPrefix(auth[0], "Bearer "))
+			}
 			if err != nil || actor == "" {
 				writeJSONError(w, &Error{403, "unknown_principal"})
 				return

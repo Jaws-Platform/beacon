@@ -75,10 +75,12 @@ func Run(ctx context.Context, env Environment, log *slog.Logger) error {
 		return runDynamoDB(ctx, env, log)
 	case "local-api":
 		return runLocal(ctx, env, log)
+	case "private-gpu":
+		return runPrivateGPU(ctx, env, log)
 	case "private-api-paused":
 		return runPrivate(ctx, env, log)
 	}
-	return errors.New("BEACON_MODE must be dynamodb, local-api, or private-api-paused")
+	return errors.New("BEACON_MODE must be dynamodb, local-api, private-api-paused, or private-gpu")
 }
 
 // runtime is the production source of time and identity.
