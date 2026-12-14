@@ -10,8 +10,9 @@ Dependencies point inward. `internal/architecture_test.go` fails the build's tes
 | --- | --- | --- |
 | `internal/operation` | Deterministic decisions for one deployment operation: admission, replay, claims and leases, observation and bake, approval verdicts, cancellation, the private SSM gate receipt. | Standard library, `canonical` |
 | `internal/promotion` | Held stages, signed approval and retry parsing, the promotion journal's enroll, claim and report decisions, retry and phase identities. | Standard library, `canonical`, `operation` |
-| `internal/control` | Use cases. Each one opens a transaction, locks the project, reads the current record, calls a decision and stores the result. Also grants, publisher and SSM route parsing, and the canary's fence ordering. Storage and the canary's AWS authority are interfaces defined here. | The two decision packages |
-| `internal/postgres` | The only SQL. Named operations for the `beacon_local` schema, the project advisory lock, and startup verification of a managed installation. | `pgx/v5` |
+| `internal/release` | One release through the stages of its pipeline: admission against the template, claims, what each report means, time limits, approval, cancel, retry. `simulate_test.go` drives it with a model host. [Releases](../releases.md) | Standard library, `canonical`, `operation`, the contract's `pipeline` |
+| `internal/control` | Use cases. Each one opens a transaction, locks the project, reads the current record, calls a decision and stores the result. Also grants, publisher and SSM route parsing, and the canary's fence ordering. Storage and the canary's AWS authority are interfaces defined here. | The decision packages |
+| `internal/postgres` | The only SQL. Named operations for the `beacon_local` and `beacon_release` schemas, the project advisory lock, and startup verification of a managed installation. | `pgx/v5` |
 | `internal/httpapi` | The only HTTP server code: Chi routing, Huma operation registration, hand-written request decoding, authorization before any body is read, error mapping, the OpenAPI documents. | Chi, Huma |
 | `internal/awsadapter` | Lambda wakes, KMS verification and S3 conditional markers for the canary, and the write-once objects of the PostgreSQL image's storage helper, each with bounded attempts and timeouts. | AWS SDK for Go v2 |
 | `internal/scheduler` | Due-work passes and the loopback HTTP wake of the local mode. | Standard library |
@@ -35,7 +36,7 @@ To change a transition, edit the decision and its test in `internal/operation` o
 | --- | --- | --- |
 | `dynamodb` (default) | Poll enrolled DynamoDB partitions and wake their Workers. | Nothing |
 | `local-api` | Loopback development profile on PostgreSQL with one bearer token per role. | `127.0.0.1` |
-| `private-api-paused` | The managed profile behind the Release Tooling proxy: mutual TLS with a pinned client certificate, IAM principal grants, and general dispatch paused. Only enrolled canary, SSM and promotion routes hand out work. | `0.0.0.0:8443` |
+| `private-api-paused` | The managed profile behind the Release Tooling proxy: mutual TLS with a pinned client certificate, IAM principal grants, and general dispatch paused. Only enrolled canary, SSM and promotion routes and enrolled releases hand out work. | `0.0.0.0:8443` |
 
 ## HTTP API
 
@@ -47,7 +48,7 @@ Authorization runs before a request body is read: route shape, then project and 
 
 The image is the static executable on a distroless base with CA roots, running as a non-root user. It contains no shell and no interpreter. Release Tooling's task definition probes the container with `python -c "import socket; ..."`, so `/usr/local/bin/python` links to the executable, which answers exactly that TCP probe and refuses any other use. `beacon healthcheck` is the native equivalent for a later Tooling release.
 
-The PostgreSQL image is the pinned PostgreSQL base with the startup guard and the same executable. Its entrypoint runs `beacon storage claim` before the server starts, which writes the installation's writer grant with the task's ARN and fails if a grant exists. The server's `archive_command` is `beacon storage archive %p %f`, which stores each WAL file once and accepts a repeat only when the stored object has the same checksum. Neither image contains Python.
+The PostgreSQL image is the pinned PostgreSQL base with the startup guard and the same executable. Its entrypoint runs `beacon storage claim` before the server starts, which writes the installation's writer grant with the task's ARN and fails if a grant exists. It then adds the release schema on a private socket, so that the controller cannot connect early. The server's `archive_command` is `beacon storage archive %p %f`, which stores each WAL file once and accepts a repeat only when the stored object has the same checksum. Neither image contains Python.
 
 ## Tests
 
