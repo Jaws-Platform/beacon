@@ -8,7 +8,7 @@ import (
 )
 
 func TestAWorldAnswers(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, setup{})
 	if status, body := w.request("owner", "GET", "/00000000-0000-4000-8000-000000000000", ""); status != 404 || body != `{"error":"operation_not_found"}` {
 		t.Errorf("an unknown release: %d %s", status, body)
 	}

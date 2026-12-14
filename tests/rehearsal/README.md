@@ -1,12 +1,12 @@
 # Rehearsal
 
-Runs the released programs of a JAWS installation together on one machine, through every way a release can end, without an AWS account. Run it before a live window, and after a component's release.
+Runs the released programs of a JAWS installation together on one machine, without an AWS account, and takes releases through the ways they can end. Run it before a live window, and after a component's release.
 
 ```sh
 make rehearsal
 ```
 
-It needs Go, Docker and Python 3. The first run downloads the programs. A run takes about 15 minutes on an ARM machine. The Beacon and Worker images exist for ARM64 only, so any other machine needs emulation. To run one scenario:
+It needs Go, Docker and Python 3. The first run downloads the programs. A run takes about 20 minutes on an ARM machine. The Beacon and Worker images exist for ARM64 only, so any other machine needs emulation. To run one scenario:
 
 ```sh
 go test -tags rehearsal ./tests/rehearsal -run 'TestApprovals/used_again' -v
@@ -33,16 +33,23 @@ REHEARSAL_WORKER=jaws-worker:local make rehearsal
 
 ## How a scenario is judged
 
-By what happened on the hosts, and then by what Beacon says: which containers were created, in which order, how many stop signals the bot got, and what runs at the end. Each scenario has its own network without a way out, its own database and its own keys. One that fails leaves its logs in `out/`.
+By what happened on the hosts, and then by what Beacon says: which containers were created, in which order, how many stop signals the bot got, and what runs at the end. A scenario with a fault also checks that a program met the fault. Each scenario has its own network without a way out, its own database and its own keys. One that fails leaves its logs in `out/`.
 
-Limits of 10 minutes or an hour are not waited for. [silence_test.go](silence_test.go) moves the start of the release's step back in the database instead. The programs keep their real limits and intervals.
+Limits of 10 minutes, an hour or longer are not waited for. [silence_test.go](silence_test.go) moves the start of the release's step back in the database instead.
+
+**Three values are smaller than in an installation,** so that a run ends: the healthy period (40 seconds in most scenarios), the adapter's wait for a new container to become ready (1 second in place of 90), and in four scenarios the time that the adapter waits for a game (20 seconds in place of 2 hours). The programs' own intervals and limits are the real ones.
 
 ## What the stand-ins check
 
-They refuse what AWS would refuse, as far as the Worker depends on it: a call outside the session policy that the Worker asked for, a document with another version, hash or parameters, and a caller that the public API does not name. They answer `InvocationDoesNotExist` right after a command was sent, cut output at 24,000 characters, and try a failed Lambda invocation again after one and two minutes. [standin/test_aws.py](standin/test_aws.py) tests this.
+They refuse what AWS would refuse, as far as the programs depend on it: a call outside the session policy that the Worker asked for, a document with another version, hash or parameters, and a route that Release Tooling's gateway policies do not give to the caller. They answer `InvocationDoesNotExist` right after a command was sent, cut output at 24,000 characters, and try a failed Lambda invocation again after one and two minutes. [standin/test_aws.py](standin/test_aws.py) tests this.
 
 ## What it does not show
 
-- **AWS itself:** request signatures, IAM and gateway policies, ECR replication, Lambda's and Fargate's own behavior, the NFS mount, WAL archiving and the writer claim.
-- **Release Tooling's module.** The test writes Beacon's settings as the module does, from the same output of `jaws core enrollment`.
+- **AWS itself:** request signatures, IAM and gateway policies, ECR replication, the real error code for each mistake, and limits such as the document's own timeout. Apply's document ends after an hour while the host goes on.
+- **A Beacon or PostgreSQL that dies on Fargate.** There both containers end together, and the new task needs the writer claim that the owner clears. Here each program starts again alone. The NFS mount and WAL archiving are left out too.
+- **The upgrade of an existing database.** `tests/image` tests the PostgreSQL image's start for that.
+- **Release Tooling's module.** The test writes Beacon's and the Worker's settings as the module does, from the same output of `jaws core enrollment`.
+- **The macOS keychain.** Approvals here use a key file.
 - **A real bot** on a real host.
+
+Not rehearsed, and covered by tests of Beacon alone: a host that goes silent during a check or a restore, and an enrollment that changes during a restore.

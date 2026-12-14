@@ -34,7 +34,7 @@ acceptance: image postgres-image fixture-image
 # See tests/rehearsal/README.md.
 rehearsal:
 	cd tests/rehearsal/standin && python3 -B -m unittest test_aws
-	$(GO) test -tags rehearsal -count=1 -timeout 60m -parallel 8 ./tests/rehearsal/
+	$(GO) test -tags rehearsal -count=1 -timeout 60m -parallel 10 ./tests/rehearsal/
 
 # The black-box suite on the Go controller, the last Python controller and
 # the handoff from one to the other.

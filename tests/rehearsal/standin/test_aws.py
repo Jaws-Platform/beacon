@@ -1,5 +1,7 @@
 """The stand-in must refuse what AWS would refuse, or the rehearsal proves nothing."""
 
+import http.client
+import http.server
 import json
 import tempfile
 import threading
@@ -124,11 +126,62 @@ class StandinTest(unittest.TestCase):
                 ("WORKER", "POST", one + "/claim", 403), ("OWNER", "GET", one + "/events", 403)):
             self.assertEqual(self.aws.gateway.call("public123", "AKIA" + role, method, path, "")[0], status, (role, method, path))
 
-    def test_a_faulty_beacon_can_drop_the_approval(self):
+    def test_a_faulty_beacon_can_hand_out_something_else(self):
         claim = ("private123", "AKIAWORKER", "POST", "/control/v1/projects/app/operations/12345678-1234-1234-1234-123456789abc/claim", "{}")
         self.assertIsNotNone(json.loads(self.aws.gateway.call(*claim)[1])["approval"])
-        (aws.WORLD / "faults" / "claim-without-approval").touch()
-        self.assertIsNone(json.loads(self.aws.gateway.call(*claim)[1])["approval"])
+        altered = aws.WORLD / "faults" / "claim-altered"
+        altered.write_text(json.dumps({"action": "restore", "set": {"approval": None}}))
+        self.assertIsNotNone(json.loads(self.aws.gateway.call(*claim)[1])["approval"])
+        altered.write_text(json.dumps({"action": "deploy", "set": {"approval": None, "image": "other"}}))
+        answer = json.loads(self.aws.gateway.call(*claim)[1])
+        self.assertEqual((answer["approval"], answer["image"], answer["action"]), (None, "other", "deploy"))
+
+    def test_the_worker_has_three_private_routes(self):
+        one = "/control/v1/projects/app/operations/12345678-1234-1234-1234-123456789abc"
+        for method, path, status in (("GET", one, 200), ("POST", one + "/claim", 200), ("POST", one + "/report", 200), ("POST", one + "/approval", 403),
+                                     ("POST", one + "/cancel", 403), ("GET", "/control/v1/projects/app/operations", 403)):
+            self.assertEqual(self.aws.gateway.call("private123", "AKIAWORKER", method, path, "")[0], status, (method, path))
+
+    def test_one_step_alone_can_be_refused(self):
+        (aws.WORLD / "faults" / "apply-refused-dev").write_text("AccessDeniedException")
+        self.refuses("AccessDeniedException", self.send)
+        self.assertEqual(self.runs, [])
+        (aws.WORLD / "faults" / "apply-refused-dev").unlink()
+        self.send()
+
+    def test_a_paused_call_goes_on(self):
+        pause = aws.WORLD / "faults" / "pause-report"
+        pause.write_text("deploy")
+        one = "/control/v1/projects/app/operations/12345678-1234-1234-1234-123456789abc"
+        self.aws.gateway.call("private123", "AKIAWORKER", "POST", one + "/claim", "{}")
+        result = []
+        waiting = threading.Thread(target=lambda: result.append(self.aws.gateway.call("private123", "AKIAWORKER", "POST", one + "/report", "{}")[0]))
+        waiting.start()
+        time.sleep(0.3)
+        self.assertEqual(result, [])
+        pause.unlink()
+        waiting.join(5)
+        self.assertEqual(result, [200])
+
+    def test_the_runtime_api_reads_a_chunked_answer(self):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), aws.runtime(self.aws.function))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.aws.function.invoke("{}")
+        event = self.aws.function.next()
+        connection = http.client.HTTPConnection(*server.server_address)
+        connection.request("POST", f"/2018-06-01/runtime/invocation/{event['id']}/error", iter([b"x" * 70000, b"the reason"]), encode_chunked=True, headers={"Transfer-Encoding": "chunked"})
+        self.assertEqual(connection.getresponse().status, 202)
+        failed = [line for line in (aws.WORLD / "log" / "aws.jsonl").read_text().splitlines() if '"failed"' in line]
+        self.assertTrue(json.loads(failed[0])["why"].endswith("the reason"))
+
+    def test_a_step_over_the_functions_time_is_logged(self):
+        self.aws.function.invoke("{}")
+        event = self.aws.function.next()
+        self.aws.function.running["until"] = time.time() - 1
+        self.aws.function.done(event["id"], None)
+        self.assertIn("overtime", (aws.WORLD / "log" / "aws.jsonl").read_text())
 
 
 if __name__ == "__main__":

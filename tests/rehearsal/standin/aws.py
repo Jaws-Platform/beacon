@@ -59,17 +59,22 @@ def fault(name, once=False):
 
 class Hold:
     """Stops the Worker at a chosen call of a chosen action, so that a test can
-    kill it there. The call is never answered, also after the hold ends."""
+    kill something there. After a pause the call goes on. After a hold it is
+    never answered."""
 
     def __init__(self, log):
         self.log, self.action = log, None
 
     def __call__(self, call):
-        if self.action and fault(f"hold-{call}") == self.action:
-            self.log("held", call=call, action=self.action)
-            while fault(f"hold-{call}") is not None:
-                time.sleep(0.05)
-            raise Broken
+        for kind in ("pause", "hold"):
+            if self.action and fault(f"{kind}-{call}") == self.action:
+                self.log("held", call=call, action=self.action)
+                # A pause for another action ends this one and waits for the next.
+                action = self.action
+                while fault(f"{kind}-{call}") == action:
+                    time.sleep(0.05)
+                if kind == "hold":
+                    raise Broken
 
 
 class Log:
@@ -171,6 +176,11 @@ class Commands:
         if set(parameters) != set(declared) or not all(
                 len(values) == 1 and re.fullmatch(declared[key]["allowedPattern"], values[0]) for key, values in parameters.items()):
             raise Refused("InvalidParameters")
+        refused = fault(f"{pinned['step']}-refused-{stage}")
+        if refused is not None:
+            raise Refused(refused)
+        if fault(f"host-offline-{stage}") is not None:
+            raise Refused("InvalidInstanceId")  # The agent does not answer Systems Manager.
         command = str(uuid.uuid4())
         values = {key: value[0] for key, value in parameters.items()}
         step = pinned["step"]
@@ -270,6 +280,8 @@ class Function:
         with self.ready:
             if not self.running or self.running["id"] != request:
                 return
+            if time.time() > self.running["until"]:
+                self.log("lambda", overtime=request)  # Lambda would have ended it before.
             if error is None:
                 self.log("lambda", finished=request)
                 self.running = None
@@ -282,6 +294,7 @@ class Gateway:
 
     PRIVATE, PUBLIC = "private123", "public123"
     # As Release Tooling's policies give them, without the project.
+    PRIVATE_ROUTES = {("GET", "operations/ID"): "worker", ("POST", "operations/ID/claim"): "worker", ("POST", "operations/ID/report"): "worker"}
     PUBLIC_ROUTES = {
         ("POST", "operations"): "publisher", ("GET", "operations/ID"): "publisher owner", ("POST", "operations/ID/approval"): "owner",
         ("POST", "operations/ID/cancel"): "owner", ("POST", "operations/ID/retry"): "owner",
@@ -296,12 +309,12 @@ class Gateway:
         path = "/" + path
         shape = re.sub(r"^/v1/projects/[^/]+/", "", path)
         shape = re.sub(r"operations/[a-f0-9-]{36}", "operations/ID", shape)
-        allowed = {self.PRIVATE: ("worker", "owner"), self.PUBLIC: self.PUBLIC_ROUTES.get((method, shape), "").split()}[api]
+        allowed = {self.PRIVATE: self.PRIVATE_ROUTES, self.PUBLIC: self.PUBLIC_ROUTES}[api].get((method, shape), "").split()
+        if principal and shape.endswith("/report"):
+            self.hold("report")
         if principal is None or principal["role"] not in allowed or fault("gateway-down") is not None:
             status, text = (403, '{"message":"Forbidden"}') if fault("gateway-down") is None else (503, "")
         else:
-            if shape.endswith("/report"):
-                self.hold("report")
             identity = {"caller": principal["id"] + ":rehearsal"} | ({"vpceId": "vpce-rehearsal"} if api == self.PRIVATE else {})
             reply = self.forward({
                 "httpMethod": method, "path": path, "body": body, "isBase64Encoded": False, "queryStringParameters": None,
@@ -309,8 +322,8 @@ class Gateway:
             }, None)
             status, text = reply["statusCode"], reply["body"]
             if shape.endswith("/claim") and status == 200:
-                text = self.altered(text)
                 self.hold.action = json.loads(text)["action"]
+                text = self.altered(text)
         self.log("gateway", api=api, role=principal and principal["role"], method=method, path=path, status=status,
                  body=body if shape.endswith("/report") else None, reply=text if shape.endswith("/claim") else None)
         return status, text
@@ -318,9 +331,9 @@ class Gateway:
     @staticmethod
     def altered(text):
         """What a faulty Beacon would hand out."""
-        instruction = json.loads(text)
-        if instruction["action"] == "deploy" and fault("claim-without-approval") is not None:
-            instruction["approval"] = None
+        instruction, altered = json.loads(text), json.loads(fault("claim-altered") or "{}")
+        if altered.get("action") == instruction["action"]:
+            instruction.update(altered["set"])
         return json.dumps(instruction)
 
 
@@ -396,6 +409,19 @@ def https(aws):
     return Handler
 
 
+def body_of(handler):
+    """A request's body. The Worker's runtime sends its answer in chunks."""
+    if handler.headers.get("Transfer-Encoding", "").lower() != "chunked":
+        return handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
+    parts = []
+    while size := int(handler.rfile.readline().split(b";")[0], 16):
+        parts.append(handler.rfile.read(size))
+        handler.rfile.readline()
+    while handler.rfile.readline().strip():
+        pass
+    return b"".join(parts)
+
+
 def runtime(function):
     """Lambda's runtime API, which the Worker polls."""
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -413,9 +439,9 @@ def runtime(function):
             self.wfile.write(data)
 
         def do_POST(self):
-            text = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            text = body_of(self).decode()
             parts = self.path.strip("/").split("/")
-            function.done(parts[-2], text[:500] if parts[-1] == "error" else None)
+            function.done(parts[-2], text[-500:] if parts[-1] == "error" else None)
             self.send_response(202)
             self.send_header("Content-Length", "0")
             self.end_headers()

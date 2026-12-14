@@ -23,7 +23,7 @@ CONFIG = {
     "AWS_REGION": "us-east-1", "IMAGE_REPOSITORY": REPOSITORY, "INSTANCE_ID": os.environ["INSTANCE"], "BOT_NAME": "FixtureBot",
     "RECORDS_BUCKET": "dev-fixture-records", "RECORDS_PREFIX": "records/", "RECORDS_CONTAINER_PATH": "/opt/lichess-bot/game_records",
     "CONTAINER_ENV": "LICHESS_ENABLED=false" if OFFLINE else "", "SECRET_PARAMETERS": "LICHESS_TOKEN=/dev-fixture/lichess-token",
-    "LOG_GROUP": "/dev-fixture/bot", "DRAIN_SECONDS": "20", "STOP_SIGNAL": "SIGINT", "STOP_POLL_SECONDS": "0.05", "HEALTH_SECONDS": "1",
+    "LOG_GROUP": "/dev-fixture/bot", "DRAIN_SECONDS": os.environ["DRAIN_SECONDS"], "STOP_SIGNAL": "SIGINT", "STOP_POLL_SECONDS": "0.05", "HEALTH_SECONDS": "1",
     "HEALTH_LOG_PATTERN": "Braveheart offline service ready" if OFFLINE else "awaiting challenges",
 }
 # What the rehearsal needs beyond the adapter's fixture. Each text must be there once.

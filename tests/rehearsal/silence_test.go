@@ -68,24 +68,17 @@ func (w *world) asks(stage, step string) int {
 	return count
 }
 
-// claims counts the instructions that Beacon handed out.
-func (w *world) claims(stage, action string) int {
-	count := 0
-	for _, e := range w.aws() {
-		var instruction struct{ Stage, Action string }
-		if json.Unmarshal([]byte(e.text("reply")), &instruction) == nil && instruction.Stage == stage && instruction.Action == action {
-			count++
-		}
-	}
-	return count
-}
-
 func TestNobodyAnswers(t *testing.T) {
-	for name, scenario := range map[string]func(t *testing.T, w *world){
-		"the host is silent": func(t *testing.T, w *world) {
+	silent := func(w *world) { w.soon("a report without an answer", func() bool { return w.unanswered() > 0 }) }
+	missing := func(w *world) {
+		w.soon("ECR does not have the image, twice", func() bool { return w.refused("ecr", "ImageNotFoundException") > 1 })
+	}
+	rehearse(t, map[string]scenario{
+		"the host is silent": {run: func(t *testing.T, w *world) {
 			w.fault("host-silent-prod", true)
 			id := w.submit("b", "ci-1")
 			w.becomes(id, "running prod prepare")
+			silent(w)
 			w.age(id, 10*time.Minute, everything)
 			w.becomes(id, "held prod prepare unobserved")
 			w.fault("host-silent-prod", false)
@@ -93,55 +86,86 @@ func TestNobodyAnswers(t *testing.T) {
 			w.becomes(id, "waiting prod approval")
 			w.approve(id)
 			w.ends(id, outcome{"completed prod healthy", "prod", "b", "ab", 1})
-		},
-		"the image does not arrive": func(t *testing.T, w *world) {
+		}},
+		"the host goes away during the healthy period": {setup{healthyFor: "5m"}, func(t *testing.T, w *world) {
+			id := w.approved()
+			w.becomes(id, "running prod healthy")
+			w.fault("host-offline-prod", true)
+			silent(w)
+			w.age(id, 10*time.Minute, everything)
+			w.becomes(id, "held prod healthy unobserved")
+			// Closing it changes nothing on the host.
+			if shown, code := w.person("cancel", id); code != 0 {
+				t.Errorf("cancel: %d %s", code, shown)
+			}
+			w.ends(id, outcome{"cancelled prod healthy cancelled", "prod", "b", "ab", 1})
+		}},
+		"the image does not arrive at first": {run: func(t *testing.T, w *world) {
 			w.fault("ecr-missing-prod", true)
 			id := w.submit("b", "ci-1")
-			w.becomes(id, "running prod prepare")
+			missing(w)
 			w.age(id, time.Hour, theStep)
 			w.becomes(id, "held prod prepare image_missing")
 			w.fault("ecr-missing-prod", false)
 			w.person("retry", id)
 			w.becomes(id, "waiting prod approval")
-			if created, signals := w.count("prod"); created != 0 || signals != 0 {
-				t.Errorf("prod: %d created, %d signals", created, signals)
+			w.untouched("prod")
+		}},
+		"the image never arrives": {run: func(t *testing.T, w *world) {
+			w.fault("ecr-missing-prod", true)
+			id := w.submit("b", "ci-1")
+			missing(w)
+			w.age(id, time.Hour, theStep)
+			w.becomes(id, "held prod prepare image_missing")
+			if _, problems, code := w.trySubmit("c", "ci-2"); code != 2 || !strings.Contains(problems, "release "+id+" is held at its prepare step") {
+				t.Errorf("a newer release while this one is held: %d %s", code, problems)
 			}
-		},
-		"a long game": func(t *testing.T, w *world) {
+			if shown, code := w.person("cancel", id); code != 0 {
+				t.Errorf("cancel: %d %s", code, shown)
+			}
+			w.becomes(id, "cancelled prod")
+			w.untouched("prod")
+		}},
+		// As installed: the adapter waits for the game itself, and Beacon with it.
+		"a game of half an hour": {run: func(t *testing.T, w *world) {
 			w.onHost("prod", "touch /fixture-state/hold-drain")
 			id := w.approved()
-			w.becomes(id, "running prod deploy")
-			for _, signals := w.count("prod"); signals == 0; _, signals = w.count("prod") {
-				time.Sleep(500 * time.Millisecond)
+			w.signaled("prod")
+			w.age(id, 30*time.Minute, theStep)
+			looks := w.claims("prod", "deploy")
+			w.soon("three more looks at the busy host", func() bool { return w.claims("prod", "deploy") > looks+2 })
+			if r := w.release(id); r.at() != "running prod deploy" {
+				t.Errorf("after half an hour it is %s", r.at())
 			}
-			w.age(id, 10*time.Minute, theStep)
+			w.onHost("prod", "rm /fixture-state/hold-drain")
+			w.ends(id, outcome{"completed prod healthy", "prod", "b", "ab", 1})
+			if sent := w.asks("prod", "apply"); sent != 1 {
+				t.Errorf("the Worker sent Apply %d times", sent)
+			}
+		}},
+		"a game longer than the limit": {setup{drain: "20"}, func(t *testing.T, w *world) {
+			w.onHost("prod", "touch /fixture-state/hold-drain")
+			id := w.approved()
+			w.signaled("prod")
+			w.age(id, 8100*time.Second, theStep)
 			w.becomes(id, "held prod deploy deploy_time_limit")
 			if shown, code := w.person("cancel", id); code != 2 || !strings.Contains(shown, "deploy_in_progress") {
 				t.Errorf("cancel: %d %s", code, shown)
 			}
 			w.person("retry", id)
-			// Long enough for the adapter to stop waiting, and for the Worker to
-			// send the same attempt again.
-			time.Sleep(45 * time.Second)
+			// The adapter stops waiting after 20 seconds here, and the Worker
+			// sends the same attempt again.
+			w.soon("a second Apply", func() bool { return w.asks("prod", "apply") > 1 })
 			w.onHost("prod", "rm /fixture-state/hold-drain")
 			w.ends(id, outcome{"completed prod healthy", "prod", "b", "ab", 1})
-			if sent := w.asks("prod", "apply"); sent < 2 {
-				t.Errorf("the Worker sent Apply %d times, so the drain was not interrupted", sent)
-			}
-		},
-		"the command never arrives": func(t *testing.T, w *world) {
+		}},
+		"the command never arrives": {run: func(t *testing.T, w *world) {
 			w.fault("apply-lost-prod", true)
 			id := w.approved()
-			w.becomes(id, "running prod deploy")
-			for w.asks("prod", "apply") == 0 {
-				time.Sleep(500 * time.Millisecond)
-			}
-			w.age(id, 10*time.Minute, theStep)
-			sent := 0
-			w.until(id, "asked without sending", func(release) bool {
-				sent = w.asks("prod", "apply")
-				return w.claims("prod", "observe") > 0
-			})
+			w.soon("an Apply", func() bool { return w.asks("prod", "apply") > 0 })
+			w.age(id, 8100*time.Second, theStep)
+			w.soon("Beacon asks without sending", func() bool { return w.claims("prod", "observe") > 0 })
+			sent := w.asks("prod", "apply")
 			// The last command could still arrive, so nobody may close it yet.
 			if shown, code := w.person("cancel", id); code != 2 || !strings.Contains(shown, "deploy_in_progress") {
 				t.Errorf("cancel: %d %s", code, shown)
@@ -155,13 +179,23 @@ func TestNobodyAnswers(t *testing.T) {
 			if w.asks("prod", "apply") != sent {
 				t.Error("the Worker sent another Apply after the limit")
 			}
-		},
-		"the enrollment changes": func(t *testing.T, w *world) {
+		}},
+		// As in the Development window: Production still denies deploys.
+		"aws denies the command": {run: func(t *testing.T, w *world) {
+			w.fault("apply-refused-prod", true, "AccessDeniedException")
+			id := w.approved()
+			w.soon("a denied Apply", func() bool { return w.refused("ssm", "AccessDeniedException") > 1 })
+			// Nothing was sent, so it can be closed at once, between two looks.
+			w.soon("a cancellation", func() bool { _, code := w.person("cancel", id); return code == 0 })
+			w.ends(id, outcome{"cancelled prod deploy cancelled", "prod", "a", "a", 0})
+			if w.claims("prod", "observe") != 0 {
+				t.Error("Beacon waited for a command that was never sent")
+			}
+		}},
+		"the enrollment changes while it waits": {run: func(t *testing.T, w *world) {
 			id := w.submit("b", "ci-1")
 			w.becomes(id, "waiting prod approval")
-			w.docker("rm", "--force", w.id+"-beacon")
-			w.entry["enrollment_digest"] = digest("0")
-			w.startBeacon()
+			w.reenroll()
 			w.becomes(id, "held prod approval enrollment_changed")
 			if shown, code := w.person("retry", id); code != 2 || !strings.Contains(shown, "enrollment_changed") {
 				t.Errorf("retry: %d %s", code, shown)
@@ -170,8 +204,29 @@ func TestNobodyAnswers(t *testing.T) {
 				t.Errorf("cancel: %d %s", code, shown)
 			}
 			w.ends(id, outcome{"cancelled prod approval cancelled", "prod", "a", "a", 0})
-		},
-	} {
-		t.Run(name, func(t *testing.T) { scenario(t, newWorld(t)) })
-	}
+		}},
+		"the enrollment changes during a deploy": {run: func(t *testing.T, w *world) {
+			w.onHost("prod", "touch /fixture-state/hold-drain")
+			id := w.approved()
+			w.signaled("prod")
+			w.reenroll()
+			w.becomes(id, "held prod deploy enrollment_changed")
+			if shown, code := w.person("cancel", id); code != 0 {
+				t.Errorf("cancel: %d %s", code, shown)
+			}
+			w.becomes(id, "cancelled prod")
+			// The host finishes what it has begun, on its own.
+			w.onHost("prod", "rm /fixture-state/hold-drain")
+			w.soon("the host runs the new image", func() bool { return w.runs("prod") == "b" })
+			w.ends(id, outcome{"cancelled prod deploy cancelled", "prod", "b", "ab", 1})
+		}},
+	})
+}
+
+// reenroll restarts Beacon with another enrollment, as the owner would.
+func (w *world) reenroll() {
+	w.t.Helper()
+	w.docker("rm", "--force", w.id+"-beacon")
+	w.entry["enrollment_digest"] = digest("0")
+	w.startBeacon()
 }

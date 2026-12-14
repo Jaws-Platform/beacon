@@ -83,6 +83,10 @@ func prepare() error {
 	if err != nil {
 		return err
 	}
+	// Logs of earlier runs would look like this one's.
+	if err := os.RemoveAll("out"); err != nil {
+		return err
+	}
 	artifacts = filepath.Join(cache, "jaws-rehearsal", fmt.Sprintf("%x", sha256.Sum256(raw))[:12])
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
 		return err
@@ -90,7 +94,8 @@ func prepare() error {
 	for name, file := range versions.Files {
 		path := filepath.Join(artifacts, name)
 		content, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
+		missing := errors.Is(err, fs.ErrNotExist)
+		if missing {
 			content, err = download(file.URL)
 		}
 		if err != nil {
@@ -99,11 +104,25 @@ func prepare() error {
 		if sum := sha256.Sum256(content); hex.EncodeToString(sum[:]) != file.SHA256 {
 			return fmt.Errorf("%s is not the pinned file", name)
 		}
-		if err := os.WriteFile(path, content, 0o644); err != nil {
-			return err
+		if missing {
+			if err := place(path, content, 0o644); err != nil {
+				return err
+			}
 		}
 	}
+	if _, err := os.Stat(filepath.Join(artifacts, "jaws")); err == nil {
+		return nil
+	}
 	return extract(filepath.Join(artifacts, "jaws-linux-"+runtime.GOARCH+".tar.gz"), "jaws", filepath.Join(artifacts, "jaws"))
+}
+
+// place writes a whole file or none. Another run may be using the cache.
+func place(path string, content []byte, mode fs.FileMode) error {
+	partial := fmt.Sprintf("%s.%d", path, os.Getpid())
+	if err := os.WriteFile(partial, content, mode); err != nil {
+		return err
+	}
+	return os.Rename(partial, path)
 }
 
 func download(url string) ([]byte, error) {
@@ -138,7 +157,7 @@ func extract(archive, name, target string) error {
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(target, content, 0o755)
+			return place(target, content, 0o755)
 		}
 	}
 }
@@ -173,11 +192,35 @@ var stages = map[string]struct{ account, instance string }{
 	"prod": {"333333333333", "i-33333333333333333"},
 }
 
-// newWorld starts an installation. Its healthy period is 40 seconds unless a
-// scenario needs another one.
-func newWorld(t *testing.T, healthyFor ...string) *world {
+// setup is what a scenario needs to be different. The rest is as in an
+// installation, but for three values that only cost time: see README.md.
+type setup struct {
+	healthyFor string // 40s
+	drain      string // seconds that the adapter waits for a game: 7200
+}
+
+type scenario struct {
+	setup
+	run func(t *testing.T, w *world)
+}
+
+func rehearse(t *testing.T, scenarios map[string]scenario) {
+	t.Helper()
+	for name, s := range scenarios {
+		t.Run(name, func(t *testing.T) { s.run(t, newWorld(t, s.setup)) })
+	}
+}
+
+// newWorld starts an installation.
+func newWorld(t *testing.T, s setup) *world {
 	t.Helper()
 	t.Parallel()
+	if s.healthyFor == "" {
+		s.healthyFor = "40s"
+	}
+	if s.drain == "" {
+		s.drain = "7200"
+	}
 	random := make([]byte, 4)
 	_, _ = rand.Read(random)
 	w := &world{t: t, id: "jaws-rehearsal-" + hex.EncodeToString(random), dir: t.TempDir(), authority: testkit.NewAuthority(t)}
@@ -192,16 +235,16 @@ func newWorld(t *testing.T, healthyFor ...string) *world {
 	t.Cleanup(w.remove)
 	w.docker("network", "create", "--internal", w.id)
 	w.run("client", "python", []string{"--env", "SSL_CERT_FILE=/world/ca.pem", "--volume", artifacts + ":/artifacts:ro"}, "sleep", "infinity")
-	w.enroll(append(healthyFor, "40s")[0])
+	w.enroll(s.healthyFor)
 	w.startAWS()
 	for stage := range stages {
-		w.startHost(stage)
+		w.startHost(stage, s.drain)
 	}
 	// Fargate gives both containers of a task one network namespace.
 	w.run("task", "python", []string{"--network-alias", originHost}, "sleep", "infinity")
 	w.startDatabase()
 	w.startBeacon()
-	w.run("worker", "worker", []string{"--memory", "128m", "--env", "SSL_CERT_FILE=/world/ca.pem", "--env", "AWS_LAMBDA_RUNTIME_API=lambda.internal:9001",
+	w.run("worker", "worker", []string{"--restart", "on-failure", "--memory", "128m", "--memory-swap", "128m", "--env", "SSL_CERT_FILE=/world/ca.pem", "--env", "AWS_LAMBDA_RUNTIME_API=lambda.internal:9001",
 		"--env", "AWS_REGION=us-east-1", "--env", "AWS_ACCESS_KEY_ID=AKIAWORKER", "--env", "AWS_SECRET_ACCESS_KEY=fixture",
 		"--env", "JAWS_WORKER_MODE=private-api-release", "--env", "BEACON_DISPATCH_ENABLED=false", "--env", "PROJECT=" + project,
 		"--env", "BEACON_URL=" + privateAPI, "--env", "JAWS_RELEASE_ENROLLMENT=" + w.worker})
@@ -260,8 +303,17 @@ func (w *world) run(name, image string, options []string, args ...string) {
 	w.docker(append(append(all, versions.Images[image]), args...)...)
 }
 
-// remove keeps the logs of a failed scenario, and leaves nothing running.
+// remove checks what must hold in every scenario, keeps the logs of a failed
+// one, and leaves nothing running.
 func (w *world) remove() {
+	for stage := range stages {
+		if out, _, code := command("", "exec", w.id+"-host-"+stage, "cat", "/fixture-state/events.jsonl"); code == 0 && strings.Contains(out, "identity-overlap") {
+			w.t.Errorf("two bots had one identity on %s", stage)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(w.dir, "log", "aws.jsonl")); err == nil && strings.Contains(string(raw), `"overtime"`) {
+		w.t.Error("the Worker ran longer than its function may")
+	}
 	if w.t.Failed() {
 		kept := filepath.Join("out", strings.ReplaceAll(w.t.Name(), "/", "-"))
 		_ = os.MkdirAll(kept, 0o755)
@@ -309,7 +361,7 @@ func (w *world) enroll(healthyFor string) {
 	}
 	targets := map[string]any{}
 	for stage, host := range stages {
-		target := map[string]any{"role": "role/catalog-release", "instance": host.instance, "repository": project, "deploy_seconds": 600,
+		target := map[string]any{"role": "role/catalog-release", "instance": host.instance, "repository": project, "deploy_seconds": map[string]int{"dev": 600, "prod": 8100}[stage],
 			"observe": document("catalog-observe", "observe.json"), "apply": document("catalog-apply", "apply.json")}
 		if stage == "dev" {
 			target["check"] = document("catalog-check", "offline-smoke.json")
@@ -377,12 +429,12 @@ func (w *world) startAWS() {
 	w.ready("aws")
 }
 
-func (w *world) startHost(stage string) {
+func (w *world) startHost(stage, drain string) {
 	w.t.Helper()
 	standin, err := filepath.Abs("standin")
 	must(w.t, err)
 	host := stages[stage]
-	w.run("host-"+stage, "python", []string{"--volume", artifacts + ":/artifacts:ro", "--volume", standin + ":/standin:ro", "--env", "STAGE=" + stage,
+	w.run("host-"+stage, "python", []string{"--volume", artifacts + ":/artifacts:ro", "--volume", standin + ":/standin:ro", "--env", "STAGE=" + stage, "--env", "DRAIN_SECONDS=" + drain,
 		"--env", "INSTANCE=" + host.instance, "--env", "REPOSITORY=" + host.account + ".dkr.ecr.us-east-1.amazonaws.com/" + project},
 		"python", "-B", "-u", "/standin/host.py")
 	w.ready("host-" + stage)
@@ -533,6 +585,13 @@ func (w *world) fault(name string, on bool, value ...string) {
 	must(w.t, os.WriteFile(path, []byte(strings.Join(value, "")), 0o666))
 }
 
+// faulted tells whether a switch is still on. One that works once turns itself
+// off.
+func (w *world) faulted(name string) bool {
+	_, err := os.Stat(filepath.Join(w.dir, "faults", name))
+	return err == nil
+}
+
 // event is one line of a log.
 type event map[string]any
 
@@ -582,6 +641,62 @@ func (w *world) aws() []event {
 	}
 	must(w.t, err)
 	return lines(w.t, string(raw))
+}
+
+// refused counts what the stand-in for a service answered with an error.
+func (w *world) refused(service, code string) int {
+	count := 0
+	for _, e := range w.aws() {
+		if e.text("service") == "refused" && strings.Contains(e.text("host"), service+".") && e.text("code") == code {
+			count++
+		}
+	}
+	return count
+}
+
+// claims counts the instructions that Beacon handed out.
+func (w *world) claims(stage, action string) int {
+	count := 0
+	for _, e := range w.aws() {
+		var instruction struct{ Stage, Action string }
+		if json.Unmarshal([]byte(e.text("reply")), &instruction) == nil && instruction.Stage == stage && instruction.Action == action {
+			count++
+		}
+	}
+	return count
+}
+
+// unanswered counts the Worker's reports that a host gave no answer.
+func (w *world) unanswered() int {
+	count := 0
+	for _, e := range w.aws() {
+		var report struct {
+			Attempt string          `json:"attempt"`
+			Host    json.RawMessage `json:"host"`
+		}
+		if json.Unmarshal([]byte(e.text("body")), &report) == nil && report.Attempt != "" && string(report.Host) == "null" {
+			count++
+		}
+	}
+	return count
+}
+
+// soon waits for something that a scenario depends on. A fault that nobody met
+// proves nothing.
+func (w *world) soon(what string, happened func() bool) {
+	w.t.Helper()
+	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
+		if happened() {
+			return
+		}
+	}
+	w.t.Fatalf("this never happened: %s", what)
+}
+
+// claimed is the action that a Worker holds, from Beacon's own record.
+func (w *world) claimed(id string) string {
+	w.t.Helper()
+	return w.sql("SELECT coalesce(record->'claim'->>'action', '') FROM beacon_release.releases WHERE release_id = '" + id + "';")
 }
 
 // onHost runs a program in a host's container.

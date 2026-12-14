@@ -12,7 +12,7 @@ import (
 )
 
 func TestAReleaseThroughProduction(t *testing.T) {
-	w := newWorld(t)
+	w := newWorld(t, setup{})
 	first := w.submit("b", "ci-1")
 
 	// Another one is refused while this one runs.
