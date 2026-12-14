@@ -3,6 +3,8 @@ package release
 import (
 	"time"
 
+	"github.com/Jaws-Platform/contract/pipeline"
+
 	"github.com/Jaws-Platform/beacon/internal/operation"
 )
 
@@ -68,7 +70,8 @@ func DecideReport(s State, r Report, in Inputs) (State, []Event, error) {
 	next := s.clone()
 	next.Claim = Claim{Version: s.Claim.Version}
 	decide := map[Step]func(*State, Report, Inputs) ([]Event, bool){
-		Prepare: (*State).prepared, Deploy: (*State).deployed,
+		Prepare: (*State).prepared, Deploy: (*State).deployed, RunCheck: (*State).checked, Healthy: (*State).observed,
+		Restore: (*State).restored,
 	}[s.Step]
 	events, expected := decide(&next, r, in)
 	if !expected {
@@ -241,4 +244,120 @@ func (s *State) restore(ending Ending, now time.Time) Event {
 	return s.event("restoring", map[string]any{
 		"restore_attempt": s.attempt(), "image": s.stage().ReplacesImage, "reason": ending.Reason,
 	})
+}
+
+// stillOurs tells what to do when the stage does not run our container. It
+// returns false when it does.
+func (s *State) stillOurs(r Report, now time.Time, poll time.Duration) (events []Event, expected, gone bool) {
+	if r.Refused != "" {
+		if r.Refused != TargetChanged {
+			return nil, false, true
+		}
+		return s.hold(TargetChanged), true, true
+	}
+	h, stage := r.Host, s.stage()
+	switch {
+	case !settled(h):
+		// Something else may hold the host for a moment. It is no answer.
+		s.again(now, poll, false)
+		return nil, true, true
+	case h.Attempt != stage.Attempt || h.Revision != stage.Revision:
+		return s.hold(TargetChanged), true, true
+	case h.State == HostStopped:
+		return []Event{s.restore(Ending{Failed, ContainerStopped}, now)}, true, true
+	}
+	return nil, true, false
+}
+
+func (s *State) checked(r Report, in Inputs) ([]Event, bool) {
+	if events, expected, gone := s.stillOurs(r, in.Now, deployPoll); gone {
+		return events, expected
+	}
+	if r.Check == nil {
+		s.again(in.Now, deployPoll, false)
+		return nil, true
+	}
+	detail := map[string]any{"command_id": r.Check.CommandID, "evidence_digest": r.Check.EvidenceDigest}
+	if r.Check.Outcome != "passed" {
+		detail["reason"] = r.Check.Reason
+		failed := s.event(CheckFailed, detail)
+		return []Event{failed, s.restore(Ending{Failed, CheckFailed}, in.Now)}, true
+	}
+	passed := s.event("check_passed", detail)
+	return append([]Event{passed}, s.advance(in)...), true
+}
+
+// observed measures the healthy period by the host's own count of how long the
+// container has run, so that a missed observation neither helps nor hurts.
+func (s *State) observed(r Report, in Inputs) ([]Event, bool) {
+	if events, expected, gone := s.stillOurs(r, in.Now, healthyPoll); gone {
+		return events, expected
+	}
+	if r.Host.RunningSeconds == nil {
+		s.again(in.Now, healthyPoll, false)
+		return nil, true
+	}
+	stage, seconds := s.stage(), *r.Host.RunningSeconds
+	if seconds < stage.HealthyLast {
+		return []Event{s.restore(Ending{Failed, ContainerRestarted}, in.Now)}, true
+	}
+	if stage.HealthyFrom == nil {
+		stage.HealthyFrom = &seconds
+	}
+	stage.HealthyLast = seconds
+	required, _ := pipeline.Seconds(s.steps().HealthyFor)
+	if left := *stage.HealthyFrom + required - seconds; left > 0 {
+		s.again(in.Now, min(healthyPoll, time.Duration(left)*time.Second), true)
+		return nil, true
+	}
+	healthy := s.event("healthy", map[string]any{"seconds": seconds - *stage.HealthyFrom})
+	return append([]Event{healthy}, s.advance(in)...), true
+}
+
+func (s *State) restored(r Report, in Inputs) ([]Event, bool) {
+	if r.Refused != "" {
+		return s.hold(TargetChanged), r.Refused == NotOurs
+	}
+	h := r.Host
+	if h == nil {
+		s.again(in.Now, deployPoll, false)
+		return nil, true
+	}
+	if !settled(h) {
+		s.again(in.Now, deployPoll, h.State == HostBusy || h.Outcome == outcomeOpen)
+		return nil, true
+	}
+	stopped := h.State == HostStopped
+	switch h.Outcome {
+	case outcomeReady:
+		if h.Attempt != s.attempt() {
+			return s.hold(TargetChanged), true
+		}
+		if stopped {
+			return s.hold(TargetDown), true
+		}
+		back := s.event("restored", map[string]any{"image": h.Image, "revision": h.Revision})
+		return append([]Event{back}, s.finish(s.Ending.Status, s.Ending.Reason)...), true
+	case outcomeFailed:
+		if stopped {
+			return s.hold(TargetDown), true
+		}
+		if in.Now.Sub(s.Since) >= restoreWindow {
+			return s.hold(RestoreFailed), true
+		}
+		return s.restoreAgain(in.Now, restorePause, h.Outcome), true
+	case outcomeRejected:
+		return s.restoreAgain(in.Now, 0, h.Outcome), true
+	}
+	s.again(in.Now, deployPoll, h.Outcome != "")
+	return nil, true
+}
+
+// restoreAgain names a new restore, because the host finished this one
+// without changing anything.
+func (s *State) restoreAgain(now time.Time, after time.Duration, outcome string) []Event {
+	event := s.event("restore_not_begun", map[string]any{"restore_attempt": s.attempt(), "outcome": outcome})
+	s.stage().Restores++
+	s.again(now, after, true)
+	return []Event{event}
 }
