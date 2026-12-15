@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.15.0](https://github.com/Jaws-Platform/beacon/compare/v0.14.0...v0.15.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **controller:** remove the canary, ssm routes and held promotions ([#56](https://github.com/Jaws-Platform/beacon/issues/56))
+
+### Features
+
+* **controller:** remove the canary, ssm routes and held promotions ([#56](https://github.com/Jaws-Platform/beacon/issues/56)) ([d6bef38](https://github.com/Jaws-Platform/beacon/commit/d6bef38d53acbb6ec68ba4a447dee5386afc94d7))
+
 ## [0.14.0](https://github.com/Jaws-Platform/beacon/compare/v0.13.0...v0.14.0) (2026-12-14)
 
 
