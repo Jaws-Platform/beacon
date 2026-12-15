@@ -2,9 +2,15 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
+	"net"
+	"net/http"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +18,6 @@ import (
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
 	"github.com/Jaws-Platform/beacon/internal/postgres"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 	"github.com/Jaws-Platform/beacon/internal/scheduler"
 	"github.com/Jaws-Platform/beacon/internal/testkit"
 	"github.com/Jaws-Platform/contract/pipeline"
@@ -119,10 +124,10 @@ func privateEnvironment(t *testing.T) Environment {
 func TestPrivateDefaultsAndRefusals(t *testing.T) {
 	base := privateEnvironment(t)
 	settings, err := parsePrivate(base)
-	if err != nil || settings.port != 8443 || len(settings.held) != 0 || settings.tls.MinVersion == 0 || settings.tls.ClientCAs == nil {
+	if err != nil || settings.port != 8443 || settings.tls.MinVersion == 0 || settings.tls.ClientCAs == nil {
 		t.Fatalf("defaults = %+v, %v", settings, err)
 	}
-	if privateTiming(false).Claim != time.Minute || privateTiming(true).Claim != 2*time.Minute || privateTiming(true).Bake != 30*time.Minute {
+	if privateTiming().Claim != time.Minute || privateTiming().Bake != 30*time.Minute {
 		t.Fatal("private timing changed")
 	}
 	for name, change := range map[string][2]string{
@@ -136,7 +141,6 @@ func TestPrivateDefaultsAndRefusals(t *testing.T) {
 		"no proxy authority":        {"BEACON_PROXY_CA", unset},
 		"an authority that is text": {"BEACON_PROXY_CA", "not a certificate"},
 		"a server PEM without key":  {"BEACON_SERVER_PEM", base["BEACON_PROXY_CA"]},
-		"held stages that are text": {"BEACON_HELD_PROMOTIONS", "{}"},
 		"a remote database":         {"BEACON_DATABASE_URL", "postgresql://beacon_runtime@10.0.0.1:5432/beacon"},
 	} {
 		if _, err := parsePrivate(with(base, change[0], change[1])); err == nil {
@@ -147,75 +151,34 @@ func TestPrivateDefaultsAndRefusals(t *testing.T) {
 	}
 }
 
-func TestPrivateRoutesKeepQualificationExecutionAndCanaryApart(t *testing.T) {
-	base := privateEnvironment(t)
-	base["AWS_REGION"] = "us-east-1"
-	base["BEACON_PROJECT_GRANTS"] = `{"weather":{"AROAABCDEFGHIJKLMN12":["reader"],"AROAABCDEFGHIJKLMN34":["worker"],"AROAABCDEFGHIJKLMN56":["publisher"]}}`
-	base["BEACON_CI_PUBLISHERS"] = `{"weather":{"release":{"publisher_role_id":"AROAABCDEFGHIJKLMN56",` +
-		`"source_repository":"222222222222.dkr.ecr.us-east-1.amazonaws.com/weather","policy_revision":"reviewed-3"}}}`
-	route := `{"weather":{"deployment":"release","binding_digest":"sha256:` + strings.Repeat("b", 64) +
-		`","worker_arn":"arn:aws:lambda:us-east-1:111111111111:function:qualify:2"}}`
-	parse := func(env Environment) (privateRoutes, error) {
-		settings, err := parsePrivate(env)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return parseRoutes(env, settings.grants, settings.held)
-	}
-	routes, err := parse(with(base, "BEACON_SSM_ROUTES", route))
-	if err != nil || routes.ssm["weather"].WorkerRoleID != "AROAABCDEFGHIJKLMN34" || routes.ssm["weather"].Revision != "reviewed-3" ||
-		routes.canary != nil || len(routes.promotions) != 0 {
-		t.Fatalf("routes = %+v, %v", routes, err)
-	}
-	if routes, err = parse(base); err != nil || len(routes.ssm) != 0 || len(routes.publishers["weather"]) != 1 {
-		t.Fatalf("without a route = %+v, %v", routes, err)
-	}
-	for name, env := range map[string]Environment{
-		"a route in another region":       with(with(base, "BEACON_SSM_ROUTES", route), "AWS_REGION", "eu-west-1"),
-		"a route without a publisher":     with(with(base, "BEACON_SSM_ROUTES", route), "BEACON_CI_PUBLISHERS", "{}"),
-		"an execution without a held run": with(base, "BEACON_PROMOTION_EXECUTIONS", `{"weather":{}}`),
-		"a canary without its account":    with(base, "BEACON_CANARY_CONFIG", `{"project":"weather"}`),
-		"publishers that are a list":      with(base, "BEACON_CI_PUBLISHERS", "[]"),
-	} {
-		if _, err := parse(env); err == nil {
-			t.Errorf("%s was accepted", name)
-		}
-	}
-}
-
 const releaseEntry = `{"weather":{"release":{"pipeline":"p","template":{"stage":[{"name":"dev","check":"image"}]},"enrollment_digest":"sha256:` +
 	`eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","worker_arn":"arn:aws:lambda:us-east-1:111111111111:function:weather:8","deploy_seconds":{"dev":600}}}}`
 
-// A project runs its releases on one path only. The old paths read the same
-// Worker role, and would act on the same hosts.
-func TestReleasesShareNoProjectWithTheOldPaths(t *testing.T) {
+func TestPrivateRoutes(t *testing.T) {
 	grants, err := control.ParseGrants(`{"weather":{"AROAABCDEFGHIJKLMN34":["worker"],"AROAABCDEFGHIJKLMN56":["publisher"]}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := Environment{"AWS_REGION": "us-east-1", "BEACON_RELEASES": releaseEntry,
 		"BEACON_CI_PUBLISHERS": `{"weather":{"release":{"publisher_role_id":"AROAABCDEFGHIJKLMN56","source_repository":"222222222222.dkr.ecr.us-east-1.amazonaws.com/weather","policy_revision":"r"}}}`}
-	routes, err := parseRoutes(env, grants, nil)
-	if err != nil || len(routes.releases["weather"]) != 1 {
-		t.Fatalf("%+v %v", routes.releases, err)
+	routes, err := parseRoutes(env, grants)
+	if err != nil || len(routes.releases["weather"]) != 1 || len(routes.publishers["weather"]) != 1 {
+		t.Fatalf("%+v %v", routes, err)
 	}
-	if none, err := parseRoutes(with(env, "BEACON_RELEASES", unset), grants, nil); err != nil || len(none.releases) != 0 {
+	if none, err := parseRoutes(with(env, "BEACON_RELEASES", unset), grants); err != nil || len(none.releases) != 0 {
 		t.Fatalf("%+v %v", none.releases, err)
 	}
-	ssm := `{"weather":{"deployment":"release","binding_digest":"sha256:` + strings.Repeat("b", 64) + `","worker_arn":"arn:aws:lambda:us-east-1:111111111111:function:qualify:2"}}`
-	if _, err := parseRoutes(with(env, "BEACON_SSM_ROUTES", ssm), grants, nil); err == nil || !strings.Contains(err.Error(), "weather") {
-		t.Errorf("an SSM route beside releases: %v", err)
+	// The live task names only AWS_DEFAULT_REGION.
+	if fallback, err := parseRoutes(with(with(env, "AWS_REGION", unset), "AWS_DEFAULT_REGION", "us-east-1"), grants); err != nil || len(fallback.releases) != 1 {
+		t.Fatalf("%+v %v", fallback.releases, err)
 	}
-	if _, err := parseRoutes(env, grants, []promotion.Held{{Project: "weather"}}); err == nil || !strings.Contains(err.Error(), "weather") {
-		t.Errorf("a held promotion beside releases: %v", err)
-	}
-	for name, r := range map[string]privateRoutes{
-		"promotion": {promotions: map[string]promotion.Route{"weather": {}}},
-		"canary":    {canary: &control.CanaryConfig{Project: "weather"}},
+	for name, changed := range map[string]Environment{
+		"a release in another region":     with(env, "AWS_REGION", "eu-west-1"),
+		"a release without its publisher": with(env, "BEACON_CI_PUBLISHERS", "{}"),
+		"publishers that are a list":      with(env, "BEACON_CI_PUBLISHERS", "[]"),
 	} {
-		r.releases = routes.releases
-		if err := r.exclusive(nil); err == nil || !strings.Contains(err.Error(), "weather") {
-			t.Errorf("a %s beside releases: %v", name, err)
+		if _, err := parseRoutes(changed, grants); err == nil {
+			t.Errorf("%s was accepted", name)
 		}
 	}
 }
@@ -266,6 +229,112 @@ func TestADueReleaseWakesItsNumberedWorker(t *testing.T) {
 	want := `arn:aws:lambda:us-east-1:111111111111:function:weather:8 {"project":"weather","operation_id":"` + s.ID + `"}`
 	if len(functions.calls) != 1 || functions.calls[0] != want {
 		t.Fatalf("%v, want %s", functions.calls, want)
+	}
+}
+
+// A setting of a retired release path stops every mode before it reads
+// anything else, so a stale configuration fails loudly instead of being ignored.
+func TestRemovedSettingsRefuseToStart(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	private := privateEnvironment(t)
+	for _, name := range []string{"BEACON_SSM_ROUTES", "BEACON_HELD_PROMOTIONS", "BEACON_PROMOTION_EXECUTIONS", "BEACON_CANARY_CONFIG"} {
+		for _, mode := range []string{"private-api-paused", "local-api", "private-gpu", "dynamodb"} {
+			for _, value := range []string{"{}", "[]", ""} {
+				env := with(with(private, "BEACON_MODE", mode), name, value)
+				err := Run(context.Background(), env, log)
+				if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "was removed") {
+					t.Errorf("%s=%q in %s: %v", name, value, mode, err)
+				}
+			}
+		}
+	}
+}
+
+// liveSettings are the names the production task sets, and nothing else.
+var liveSettings = []string{
+	"BEACON_MODE", "BEACON_DISPATCH_ENABLED", "BEACON_PROXY_CA", "BEACON_PROXY_FINGERPRINT", "BEACON_PROJECT_GRANTS",
+	"BEACON_CI_PUBLISHERS", "BEACON_RELEASES", "AWS_DEFAULT_REGION", "BEACON_SERVER_PEM", "BEACON_DATABASE_URL",
+}
+
+// The production task's settings still start the paused mode with releases.
+func TestTheLiveSettingsStartThePausedMode(t *testing.T) {
+	database := testkit.Managed(t)
+	authority := testkit.NewAuthority(t)
+	proxy := authority.Client("proxy")
+	env := Environment{
+		"BEACON_MODE": "private-api-paused", "BEACON_DISPATCH_ENABLED": "false",
+		"BEACON_PROXY_CA": authority.PEM, "BEACON_PROXY_FINGERPRINT": proxy.Fingerprint,
+		"BEACON_PROJECT_GRANTS": `{"weather":{"AROAABCDEFGHIJKLMN12":["reader"],"AROAABCDEFGHIJKLMN34":["worker"],"AROAABCDEFGHIJKLMN56":["publisher"]}}`,
+		"BEACON_CI_PUBLISHERS": `{"weather":{"release":{"publisher_role_id":"AROAABCDEFGHIJKLMN56",` +
+			`"source_repository":"222222222222.dkr.ecr.us-east-1.amazonaws.com/weather","policy_revision":"r"}}}`,
+		"BEACON_RELEASES": releaseEntry, "AWS_DEFAULT_REGION": "us-east-1",
+		"BEACON_SERVER_PEM": authority.Server().PEM, "BEACON_DATABASE_URL": database.RuntimeURL,
+	}
+	if names := slices.Sorted(maps.Keys(env)); !slices.Equal(names, slices.Sorted(slices.Values(liveSettings))) {
+		t.Fatalf("settings = %v", names)
+	}
+	// Everything that is checked before the database accepts them as they are.
+	settings, err := parsePrivate(env)
+	if err != nil || settings.port != 8443 {
+		t.Fatalf("%+v %v", settings, err)
+	}
+	if routes, err := parseRoutes(env, settings.grants); err != nil || len(routes.releases["weather"]) != 1 {
+		t.Fatalf("%+v %v", routes, err)
+	}
+
+	// The whole mode on a free port, with fictional AWS credentials that no
+	// request uses: nothing is due, so no Worker is woken.
+	for name, value := range map[string]string{
+		"AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture", "AWS_EC2_METADATA_DISABLED": "true",
+		"AWS_CONFIG_FILE": filepath.Join(t.TempDir(), "none"), "AWS_SHARED_CREDENTIALS_FILE": filepath.Join(t.TempDir(), "none"),
+		"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "NO_PROXY": "",
+	} {
+		t.Setenv(name, value)
+	}
+	socket, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env["BEACON_PORT"] = fmt.Sprint(socket.Addr().(*net.TCPAddr).Port)
+	_ = socket.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	stopped := make(chan error, 1)
+	go func() { stopped <- Run(ctx, env, slog.New(slog.DiscardHandler)) }()
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{
+		RootCAs: authority.Pool, Certificates: []tls.Certificate{proxy.Certificate},
+	}}}
+	get := func(path, principal string) (int, string) {
+		request, _ := http.NewRequest("GET", "https://127.0.0.1:"+env["BEACON_PORT"]+path, nil)
+		if principal != "" {
+			request.Header.Set("X-JAWS-Principal", principal+":session")
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		return response.StatusCode, string(body)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if status, _ := get("/healthz", ""); status == 200 {
+			break
+		}
+		select {
+		case err := <-stopped:
+			t.Fatalf("the paused mode stopped: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the paused mode did not listen")
+		}
+	}
+	if status, body := get("/v1/projects/weather/operations", "AROAABCDEFGHIJKLMN12"); status != 200 || strings.TrimSpace(body) != `{"operations":[]}` {
+		t.Errorf("list = %d %s", status, body)
+	}
+	stop()
+	if err := <-stopped; err != nil {
+		t.Fatalf("stop = %v", err)
 	}
 }
 

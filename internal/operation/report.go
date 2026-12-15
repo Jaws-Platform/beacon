@@ -22,19 +22,6 @@ type Verdict struct {
 	Result     string
 }
 
-// SSMReport is the offline gate receipt of a private SSM qualification. Its
-// JSON form is stored verbatim as the gate event.
-type SSMReport struct {
-	AttemptID          string `json:"attempt_id"`
-	ClaimVersion       int64  `json:"claim_version"`
-	ObservedDigest     string `json:"observed_digest"`
-	Revision           string `json:"revision"`
-	GateCommandID      string `json:"gate_command_id"`
-	GateEvidenceDigest string `json:"gate_evidence_digest"`
-	GateOutcome        string `json:"gate_outcome"`
-	GateFailure        string `json:"gate_failure,omitempty"`
-}
-
 func (s State) leaseHeld(attemptID string, version int64, now time.Time) bool {
 	return s.ClaimAction != "" && attemptID == s.AttemptID && version == s.ClaimVersion && now.Before(s.NextCheckAt)
 }
@@ -46,7 +33,7 @@ func launching(action string) bool {
 // DecideReport applies an observation to the claim it was issued for. A stale
 // or mismatched report changes nothing.
 func DecideReport(s State, admitted Admission, r Report, now time.Time, t Timing) (State, []Event, *Verdict, error) {
-	if admitted.Scope != nil {
+	if admitted.Retired() {
 		return s, nil, nil, ErrConflict("ssm_report_required")
 	}
 	if !s.leaseHeld(r.AttemptID, r.ClaimVersion, now) {
@@ -136,42 +123,6 @@ func observe(s State, r Report, now time.Time, t Timing) (Status, string, time.T
 	}
 	baked := Event{"bake_completed", map[string]any{"attempt_id": s.AttemptID}}
 	return AwaitingApproval, "approval_required", s.HealthySince, []Event{baked}
-}
-
-// DecideSSMReport completes or holds a private qualification on its gate
-// receipt. Only the scope the operation was admitted with may report.
-func DecideSSMReport(s State, admitted Admission, r SSMReport, scope Scope, now time.Time) (State, []Event, error) {
-	if !sameScope(admitted.Scope, &scope) {
-		return s, nil, ErrConflict("ssm_scope_changed")
-	}
-	if !launching(s.ClaimAction) || !s.leaseHeld(r.AttemptID, r.ClaimVersion, now) ||
-		!now.Before(s.CreatedAt.Add(SSMRunTimeout)) {
-		return s, nil, ErrConflict("stale_claim")
-	}
-	if r.ObservedDigest != s.Digest {
-		return s, nil, ErrConflict("deployed_digest_mismatch")
-	}
-	if s.Status == Cancelling {
-		next, cancelled := finishCancellation(s, r.Revision, now, now)
-		return next, []Event{cancelled}, nil
-	}
-	receipt := map[string]any{
-		"attempt_id": r.AttemptID, "claim_version": r.ClaimVersion, "observed_digest": r.ObservedDigest,
-		"revision": r.Revision, "gate_command_id": r.GateCommandID,
-		"gate_evidence_digest": r.GateEvidenceDigest, "gate_outcome": r.GateOutcome,
-	}
-	next := s.cleared()
-	next.LastObservedAt, next.ProviderActionID = now, r.Revision
-	if r.GateOutcome == "failed" {
-		receipt["gate_failure"] = r.GateFailure
-		next.Status, next.HoldReason, next.NextCheckAt = Baking, HoldSSMGateFailed, now
-		return next, []Event{{HoldSSMGateFailed, receipt}}, nil
-	}
-	next.Status, next.HoldReason, next.NextCheckAt = Completed, "", time.Time{}
-	return next, []Event{
-		{"ssm_gate_passed", receipt},
-		{"completed", map[string]any{"digest": s.Digest, "attempt_id": s.AttemptID}},
-	}, nil
 }
 
 func nullable(text string) any {

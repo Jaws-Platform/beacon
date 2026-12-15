@@ -10,7 +10,6 @@ import (
 
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
 
 type tx struct{ pgx.Tx }
@@ -160,27 +159,17 @@ func (t tx) events(ctx context.Context, query, project, id string) ([]control.St
 	})
 }
 
-// Due excludes held operations. With a scope it returns the operations
-// admitted under exactly that scope; without one, the unscoped operations.
-func (t tx) Due(ctx context.Context, project string, scope *operation.Scope, now time.Time) ([]string, error) {
-	exists, test, args := "NOT EXISTS", "event.detail ? 'ssm_scope'", []any{project, now}
-	if scope != nil {
-		encoded, err := json.Marshal(scope)
-		if err != nil {
-			return nil, err
-		}
-		exists, test, args = "EXISTS", "event.detail->'ssm_scope' = $3::jsonb", append(args, string(encoded))
-	}
+// Due excludes held operations, and those admitted to the retired SSM
+// qualification, which no ordinary claim acts on.
+func (t tx) Due(ctx context.Context, project string, now time.Time) ([]string, error) {
 	rows, err := t.Query(ctx, `
 		SELECT operation_id::text FROM beacon_local.operations AS operation
 		WHERE project = $1 AND next_check_at <= $2
 		  AND hold_reason IS DISTINCT FROM 'dispatch_paused'
-		  AND hold_reason IS DISTINCT FROM 'ssm_qualification_timed_out'
-		  AND hold_reason IS DISTINCT FROM 'ssm_gate_failed'
-		  AND `+exists+` (SELECT 1 FROM beacon_local.events AS event
-		                 WHERE event.project = operation.project AND event.operation_id = operation.operation_id
-		                   AND event.type = 'admitted' AND `+test+`)
-		ORDER BY next_check_at, operation_id LIMIT 50`, args...)
+		  AND NOT EXISTS (SELECT 1 FROM beacon_local.events AS event
+		                  WHERE event.project = operation.project AND event.operation_id = operation.operation_id
+		                    AND event.type = 'admitted' AND event.detail ? 'ssm_scope')
+		ORDER BY next_check_at, operation_id LIMIT 50`, project, now)
 	if err != nil {
 		return nil, err
 	}
@@ -197,29 +186,12 @@ func (t tx) LegacyReserved(ctx context.Context, project, requestID string) (bool
 		project, requestID)
 }
 
+// LockProject serializes the release admissions of a project. The lock keeps
+// the name it had when the retired SSM admissions took it too, so that every
+// Beacon version on one database takes the same lock.
 func (t tx) LockProject(ctx context.Context, project string) error {
 	_, err := t.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext('jaws-private-ssm'))`, project)
 	return err
-}
-
-func (t tx) PromotionBlocksAdmission(ctx context.Context, project, requestID string) (bool, error) {
-	return t.exists(ctx, `SELECT 1 FROM (
-			SELECT DISTINCT ON (operation_id) detail FROM beacon_local.events
-			WHERE project = $1 AND type = 'promotion_execution_state' ORDER BY operation_id, sequence DESC
-		) AS promotion WHERE promotion.detail->>'state' IN ('active','held')
-		  AND NOT EXISTS (SELECT 1 FROM beacon_local.operations WHERE project = $1 AND request_id = $2)`,
-		project, requestID)
-}
-
-func (t tx) QualificationBlocksAdmission(ctx context.Context, project, requestID string) (bool, error) {
-	return t.exists(ctx, `SELECT 1 FROM beacon_local.operations AS operation
-		WHERE operation.project = $1 AND operation.request_id <> $2
-		  AND operation.next_check_at IS NOT NULL
-		  AND EXISTS (SELECT 1 FROM beacon_local.events AS event
-		              WHERE event.project = operation.project AND event.operation_id = operation.operation_id
-		                AND event.type = 'admitted' AND event.detail ? 'ssm_scope')
-		  AND NOT EXISTS (SELECT 1 FROM beacon_local.operations AS original
-		                  WHERE original.project = $1 AND original.request_id = $2)`, project, requestID)
 }
 
 func (t tx) InsertApproval(ctx context.Context, project, id string, envelope operation.Envelope) (approvalID int64, err error) {
@@ -250,77 +222,4 @@ func (t tx) RecordVerdict(ctx context.Context, project, id string, verdict opera
 		UPDATE beacon_local.approvals SET verification = $1
 		WHERE project = $2 AND operation_id = $3 AND id = $4`, verdict.Result, project, id, verdict.ApprovalID)
 	return err
-}
-
-func (t tx) details(ctx context.Context, query string, args ...any) ([]json.RawMessage, error) {
-	rows, err := t.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (json.RawMessage, error) {
-		var detail string
-		err := row.Scan(&detail)
-		return json.RawMessage(detail), err
-	})
-}
-
-func (t tx) LatestPromotion(ctx context.Context, project, id string) (json.RawMessage, error) {
-	details, err := t.details(ctx, `
-		SELECT detail::text FROM beacon_local.events
-		WHERE project = $1 AND operation_id = $2 AND type = $3
-		ORDER BY sequence DESC LIMIT 1`, project, id, promotion.Event)
-	if err != nil || len(details) == 0 {
-		return nil, err
-	}
-	return details[0], nil
-}
-
-func (t tx) OtherPromotionUnresolved(ctx context.Context, project, id string) (bool, error) {
-	return t.exists(ctx, `SELECT 1 FROM (
-			SELECT DISTINCT ON (operation_id) detail FROM beacon_local.events
-			WHERE project = $1 AND type = $2 AND operation_id <> $3
-			ORDER BY operation_id, sequence DESC
-		) AS latest WHERE latest.detail->>'state' NOT IN ('promoted','recovered')`, project, promotion.Event, id)
-}
-
-func (t tx) QualificationActive(ctx context.Context, project string) (bool, error) {
-	return t.exists(ctx, `SELECT 1 FROM beacon_local.operations AS operation
-		WHERE operation.project = $1 AND operation.next_check_at IS NOT NULL
-		  AND EXISTS (SELECT 1 FROM beacon_local.events AS event
-		              WHERE event.project = operation.project AND event.operation_id = operation.operation_id
-		                AND event.type = 'admitted' AND event.detail ? 'ssm_scope')`, project)
-}
-
-func (t tx) GateReceipts(ctx context.Context, project, id string) ([]promotion.GateReceipt, error) {
-	details, err := t.details(ctx, `
-		SELECT detail::text FROM beacon_local.events
-		WHERE project = $1 AND operation_id = $2 AND type = 'ssm_gate_passed'`, project, id)
-	receipts := make([]promotion.GateReceipt, len(details))
-	for i, detail := range details {
-		if err == nil {
-			err = json.Unmarshal(detail, &receipts[i])
-		}
-	}
-	return receipts, err
-}
-
-func (t tx) HeldStages(ctx context.Context, project, id string) ([]json.RawMessage, error) {
-	return t.details(ctx, `
-		SELECT detail::text FROM beacon_local.events
-		WHERE project = $1 AND operation_id = $2 AND type = $3`, project, id, promotion.HeldEvent)
-}
-
-func (t tx) OtherOperationPending(ctx context.Context, project, id string) (bool, error) {
-	return t.exists(ctx, `SELECT 1 FROM beacon_local.operations WHERE project = $1 AND operation_id <> $2
-		AND status NOT IN ('completed','cancelled') LIMIT 1`, project, id)
-}
-
-func (t tx) CanaryReservations(ctx context.Context, project, id string) ([]json.RawMessage, error) {
-	return t.details(ctx, `SELECT detail::text FROM beacon_local.events
-		WHERE project = $1 AND operation_id = $2 AND type = 'canary_wake_reserved' LIMIT 2`, project, id)
-}
-
-func (t tx) CanaryClaimed(ctx context.Context, project, id, actor string) (bool, error) {
-	return t.exists(ctx, `SELECT 1 FROM beacon_local.events WHERE project = $1 AND operation_id = $2
-		AND type = 'canary_claimed' AND ($3 = '' OR detail ->> 'actor' = $3)`, project, id, actor)
 }

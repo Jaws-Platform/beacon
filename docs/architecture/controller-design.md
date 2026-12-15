@@ -8,25 +8,24 @@ Dependencies point inward. `internal/architecture_test.go` fails the build's tes
 
 | Package | Responsibility | May import |
 | --- | --- | --- |
-| `internal/operation` | Deterministic decisions for one deployment operation: admission, replay, claims and leases, observation and bake, approval verdicts, cancellation, the private SSM gate receipt. | Standard library, `canonical` |
-| `internal/promotion` | Held stages, signed approval and retry parsing, the promotion journal's enroll, claim and report decisions, retry and phase identities. | Standard library, `canonical`, `operation` |
+| `internal/operation` | Deterministic decisions for one deployment operation: admission, replay, claims and leases, observation and bake, approval verdicts, cancellation. | Standard library, `canonical` |
 | `internal/release` | One release through the stages of its pipeline: admission against the template, claims, what each report means, time limits, approval, cancel, retry. `simulate_test.go` drives it with a model host. [Releases](../releases.md) | Standard library, `canonical`, `operation`, the contract's `pipeline` |
-| `internal/control` | Use cases. Each one opens a transaction, locks the project, reads the current record, calls a decision and stores the result. Also grants, publisher and SSM route parsing, and the canary's fence ordering. Storage and the canary's AWS authority are interfaces defined here. | The decision packages |
+| `internal/control` | Use cases. Each one opens a transaction, locks the project, reads the current record, calls a decision and stores the result. Also grants, publisher and release enrollment parsing. Storage is an interface defined here. | The decision packages |
 | `internal/postgres` | The only SQL. Named operations for the `beacon_local` and `beacon_release` schemas, the project advisory lock, and startup verification of a managed installation. | `pgx/v5` |
 | `internal/httpapi` | The only HTTP server code: Chi routing, Huma operation registration, hand-written request decoding, authorization before any body is read, error mapping, the OpenAPI documents. | Chi, Huma |
-| `internal/awsadapter` | Lambda wakes, KMS verification and S3 conditional markers for the canary, and the write-once objects of the PostgreSQL image's storage helper, each with bounded attempts and timeouts. | AWS SDK for Go v2 |
+| `internal/awsadapter` | Lambda wakes, the GPU mode's versioned storage, and the write-once objects of the PostgreSQL image's storage helper, each with bounded attempts and timeouts. | AWS SDK for Go v2 |
 | `internal/scheduler` | Due-work passes and the loopback HTTP wake of the local mode. | Standard library |
 | `internal/legacy` | The original DynamoDB poller. | AWS SDK for Go v2 |
 | `internal/app` | Environment parsing for each mode, fail-closed startup order, wiring, graceful shutdown. Also the storage helper's validation and task identity. | Everything above |
-| `cmd/beacon` | The process: signals, logging, and the `healthcheck`, `openapi`, `retry-id` and `storage` subcommands. | `app`, `httpapi`, `promotion` |
+| `cmd/beacon` | The process: signals, logging, and the `healthcheck`, `openapi` and `storage` subcommands. | `app`, `httpapi` |
 
 A decision takes the current record, the caller's input and the time, and returns the next record and the events to append. Time and identifiers are arguments, so a transition is tested with plain values and no web server, database or AWS emulator:
 
 ```go
-state, events, claim := operation.DecideClaim(state, admitted, scope, pending, now, timing)
+state, events, claim := operation.DecideClaim(state, admitted, pending, now, timing)
 ```
 
-To change a transition, edit the decision and its test in `internal/operation` or `internal/promotion`. To change what a route accepts or returns, edit `internal/httpapi` and run `make openapi`. To change a query, edit `internal/postgres/queries.go`.
+To change a transition, edit the decision and its test in `internal/operation` or `internal/release`. To change what a route accepts or returns, edit `internal/httpapi` and run `make openapi`. To change a query, edit `internal/postgres/queries.go`.
 
 ## Runtime modes
 
@@ -36,7 +35,7 @@ To change a transition, edit the decision and its test in `internal/operation` o
 | --- | --- | --- |
 | `dynamodb` (default) | Poll enrolled DynamoDB partitions and wake their Workers. | Nothing |
 | `local-api` | Loopback development profile on PostgreSQL with one bearer token per role. | `127.0.0.1` |
-| `private-api-paused` | The managed profile behind the Release Tooling proxy: mutual TLS with a pinned client certificate, IAM principal grants, and general dispatch paused. Only enrolled canary, SSM and promotion routes and enrolled releases hand out work. | `0.0.0.0:8443` |
+| `private-api-paused` | The managed profile behind the Release Tooling proxy: mutual TLS with a pinned client certificate, IAM principal grants, and general dispatch paused. Only enrolled releases hand out work. Settings of the retired SSM, promotion and canary paths stop it at startup. | `0.0.0.0:8443` |
 
 ## HTTP API
 
@@ -64,5 +63,5 @@ The PostgreSQL image is the pinned PostgreSQL base with the startup guard and th
 ## Known limits
 
 - Legacy snapshot readback (`BEACON_LEGACY_READBACK_ENABLED=true`) is refused at startup. Its snapshot reader was never part of the reviewed source, so its format cannot be verified here.
-- The canary's KMS, S3 and Lambda calls, and the storage helper's S3 calls, are tested against loopback endpoints and in-process fakes. They have not run against AWS from this controller.
+- The storage helper's S3 calls are tested against loopback endpoints and in-process fakes. They have not run against AWS from this controller.
 - The PostgreSQL image's mount guard and writer claim need a Fargate task, so the image test starts the server past them. The claim is tested in process.

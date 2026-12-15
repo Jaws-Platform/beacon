@@ -11,23 +11,14 @@ type Claim struct {
 	OperationID  string    `json:"operation_id"`
 	Project      string    `json:"project"`
 	Approval     *Envelope `json:"approval"`
-	Scope        *Scope    `json:"ssm_scope,omitempty"`
 }
 
 // DecideClaim leases the next action of a due operation. It returns no claim
-// when nothing is available to this caller. Events are non-empty whenever the
-// returned state must be stored. pending is the oldest unverified approval.
-func DecideClaim(s State, admitted Admission, scope *Scope, pending *Approval, now time.Time, t Timing) (State, []Event, *Claim) {
-	if !sameScope(admitted.Scope, scope) {
+// when nothing is available. Events are non-empty whenever the returned state
+// must be stored. pending is the oldest unverified approval.
+func DecideClaim(s State, admitted Admission, pending *Approval, now time.Time, t Timing) (State, []Event, *Claim) {
+	if admitted.Retired() || s.NextCheckAt.IsZero() || s.NextCheckAt.After(now) || s.HoldReason == HoldDispatchPaused {
 		return s, nil, nil
-	}
-	if s.NextCheckAt.IsZero() || s.NextCheckAt.After(now) ||
-		s.HoldReason == HoldDispatchPaused || s.HoldReason == HoldSSMTimedOut || s.HoldReason == HoldSSMGateFailed {
-		return s, nil, nil
-	}
-	if scope != nil && !now.Before(s.CreatedAt.Add(SSMRunTimeout)) {
-		s.HoldReason, s.ClaimAction = HoldSSMTimedOut, ""
-		return s, []Event{{HoldSSMTimedOut, map[string]any{"attempt_id": s.AttemptID}}}, nil
 	}
 
 	var approval *Envelope
@@ -55,6 +46,6 @@ func DecideClaim(s State, admitted Admission, scope *Scope, pending *Approval, n
 	event := Event{"claimed", map[string]any{"action": action, "claim_version": s.ClaimVersion, "attempt_id": s.AttemptID}}
 	return s, []Event{event}, &Claim{
 		Action: action, ClaimVersion: s.ClaimVersion, AttemptID: s.AttemptID, Digest: s.Digest,
-		OperationID: s.OperationID, Project: s.Project, Approval: approval, Scope: scope,
+		OperationID: s.OperationID, Project: s.Project, Approval: approval,
 	}
 }

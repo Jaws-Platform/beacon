@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
 
 // Operations are the use cases of one project's deployment operations.
@@ -26,19 +25,6 @@ func (o *Operations) Submit(ctx context.Context, in operation.Intent) (state ope
 		if o.LegacyGuard {
 			if blocked.LegacyReserved, err = tx.LegacyReserved(ctx, o.Project, in.RequestID); err != nil {
 				return err
-			}
-		}
-		if in.Scope != nil && !blocked.LegacyReserved {
-			if err := tx.LockProject(ctx, o.Project); err != nil {
-				return err
-			}
-			if blocked.PromotionUnresolved, err = tx.PromotionBlocksAdmission(ctx, o.Project, in.RequestID); err != nil {
-				return err
-			}
-			if !blocked.PromotionUnresolved {
-				if blocked.QualificationActive, err = tx.QualificationBlocksAdmission(ctx, o.Project, in.RequestID); err != nil {
-					return err
-				}
 			}
 		}
 		if err := blocked.Check(); err != nil {
@@ -65,20 +51,13 @@ func (o *Operations) Submit(ctx context.Context, in operation.Intent) (state ope
 	return state, publication, created, err
 }
 
-// Lookup returns one operation with the summary of its latest promotion.
-func (o *Operations) Lookup(ctx context.Context, id string) (state operation.State, summary *promotion.Summary, err error) {
+// Lookup returns one operation.
+func (o *Operations) Lookup(ctx context.Context, id string) (state operation.State, err error) {
 	err = o.Store.Read(ctx, func(tx Tx) error {
-		if state, err = tx.Operation(ctx, o.Project, id, false); err != nil {
-			return err
-		}
-		latest, err := tx.LatestPromotion(ctx, o.Project, id)
-		if err != nil || latest == nil {
-			return err
-		}
-		summary, err = promotion.Summarize(latest)
+		state, err = tx.Operation(ctx, o.Project, id, false)
 		return err
 	})
-	return state, summary, err
+	return state, err
 }
 
 func (o *Operations) List(ctx context.Context) (states []operation.State, err error) {
@@ -100,11 +79,10 @@ func (o *Operations) Events(ctx context.Context, id string) (events []StoredEven
 	return events, err
 }
 
-// Due lists operations a wake should be sent for: those admitted under the
-// given scope, or the unscoped ones when scope is nil.
-func (o *Operations) Due(ctx context.Context, scope *operation.Scope) (ids []string, err error) {
+// Due lists the operations a wake should be sent for.
+func (o *Operations) Due(ctx context.Context) (ids []string, err error) {
 	err = o.Store.Read(ctx, func(tx Tx) error {
-		ids, err = tx.Due(ctx, o.Project, scope, o.Runtime.Now())
+		ids, err = tx.Due(ctx, o.Project, o.Runtime.Now())
 		return err
 	})
 	return ids, err
@@ -153,9 +131,8 @@ func (o *Operations) Approve(ctx context.Context, id string, envelope operation.
 	})
 }
 
-// Claim leases the operation's next action, or returns nil when none is due
-// for this scope.
-func (o *Operations) Claim(ctx context.Context, id string, scope *operation.Scope) (claim *operation.Claim, err error) {
+// Claim leases the operation's next action, or returns nil when none is due.
+func (o *Operations) Claim(ctx context.Context, id string) (claim *operation.Claim, err error) {
 	err = o.transition(ctx, id, func(tx Tx, s operation.State, now time.Time) (operation.State, []operation.Event, error) {
 		admitted, err := tx.Admission(ctx, o.Project, id)
 		if err != nil {
@@ -167,7 +144,7 @@ func (o *Operations) Claim(ctx context.Context, id string, scope *operation.Scop
 				return s, nil, err
 			}
 		}
-		next, events, issued := operation.DecideClaim(s, admitted, scope, pending, now, o.Timing)
+		next, events, issued := operation.DecideClaim(s, admitted, pending, now, o.Timing)
 		claim = issued
 		return next, events, nil
 	})
@@ -187,41 +164,4 @@ func (o *Operations) Report(ctx context.Context, id string, report operation.Rep
 		}
 		return next, events, err
 	})
-}
-
-// ReportSSM applies a private qualification's gate receipt.
-func (o *Operations) ReportSSM(ctx context.Context, id string, report operation.SSMReport, scope operation.Scope) error {
-	return o.transition(ctx, id, func(tx Tx, s operation.State, now time.Time) (operation.State, []operation.Event, error) {
-		admitted, err := tx.Admission(ctx, o.Project, id)
-		if err != nil {
-			return s, nil, err
-		}
-		return operation.DecideSSMReport(s, admitted, report, scope, now)
-	})
-}
-
-// registerHeld records one held stage inside the caller's transaction.
-func (o *Operations) registerHeld(ctx context.Context, tx Tx, b promotion.Held) error {
-	id := b.OperationID
-	state, err := tx.Operation(ctx, o.Project, id, true)
-	if err != nil {
-		return err
-	}
-	admitted, err := tx.Admission(ctx, o.Project, id)
-	if err != nil {
-		return err
-	}
-	receipts, err := tx.GateReceipts(ctx, o.Project, id)
-	if err != nil {
-		return err
-	}
-	previous, err := tx.HeldStages(ctx, o.Project, id)
-	if err != nil {
-		return err
-	}
-	event, err := promotion.DecideHeld(o.Project, state, admitted, receipts, previous, b)
-	if err != nil || event == nil {
-		return err
-	}
-	return tx.AppendEvents(ctx, o.Project, id, *event)
 }

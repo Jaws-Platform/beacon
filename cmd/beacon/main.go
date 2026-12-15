@@ -3,8 +3,7 @@
 //
 //	beacon                     run the controller
 //	beacon healthcheck         exit 0 if the API port accepts connections
-//	beacon openapi <profile>   print the OpenAPI document of local or private
-//	beacon retry-id            derive a promotion retry identity from stdin
+//	beacon openapi <profile>   print the OpenAPI document of local, private or gpu
 //	beacon storage ...         claim the writer fence or archive a WAL file
 //	                           (the PostgreSQL image's helper)
 package main
@@ -27,10 +26,10 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(os.Args, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func run(args []string, stdout, stderr io.Writer) int {
 	env := app.ParseEnvironment(os.Environ())
 	if name := filepath.Base(args[0]); name == "python" || name == "python3" {
 		return probeAsPython(args[1:], stderr)
@@ -59,8 +58,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		_, _ = stdout.Write(document)
 		return 0
-	case len(args) == 2 && args[1] == "retry-id":
-		return retryID(stdin, stdout, stderr)
 	case len(args) >= 2 && args[1] == "storage":
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
@@ -70,7 +67,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(stderr, "usage: beacon [healthcheck | openapi <local|private|gpu> | retry-id | storage claim | storage archive PATH WALFILE]")
+	fmt.Fprintln(stderr, "usage: beacon [healthcheck | openapi <local|private|gpu> | storage claim | storage archive PATH WALFILE]")
 	return 2
 }
 

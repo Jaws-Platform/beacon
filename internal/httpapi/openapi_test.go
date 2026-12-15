@@ -3,7 +3,6 @@ package httpapi_test
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,11 +67,7 @@ func TestRouteTable(t *testing.T) {
 		"GET " + one + "/events": {"200"}, "POST " + one + "/approval": {"202"}, "POST " + one + "/cancel": {"200", "202"},
 		"POST " + one + "/claim": {"200", "204"}, "POST " + one + "/report": {"204"},
 	}
-	canary := map[string][]string{
-		"POST " + one + "/canary/wake": {"202"}, "POST " + one + "/canary/claim": {"200"}, "POST " + one + "/canary/report": {"204"},
-	}
 	private := map[string][]string{"POST " + one + "/retry": {"200"}}
-	maps.Copy(private, canary)
 	for profile, extra := range map[string]map[string][]string{"local": nil, "private": private} {
 		parsed, _ := describe(t, profile)
 		if parsed.OpenAPI != "3.1.0" {

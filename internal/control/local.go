@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
 
 // Local is the loopback profile: one project, one bearer token per role, and
@@ -51,7 +50,7 @@ func (l *Local) List(ctx context.Context, _ Grant) ([]operation.State, error) {
 	return l.Ops.List(ctx)
 }
 
-func (l *Local) Lookup(ctx context.Context, _ Grant, id string) (operation.State, *promotion.Summary, error) {
+func (l *Local) Lookup(ctx context.Context, _ Grant, id string) (operation.State, error) {
 	return l.Ops.Lookup(ctx, id)
 }
 
@@ -67,12 +66,11 @@ func (l *Local) Cancel(ctx context.Context, g Grant, id string) (operation.State
 	return l.Ops.Cancel(ctx, id, g.Actor)
 }
 
-func (l *Local) Claim(ctx context.Context, _ Grant, id string, m ClaimMessage) (ClaimResult, error) {
+func (l *Local) Claim(ctx context.Context, _ Grant, id string, m ClaimMessage) (*operation.Claim, error) {
 	if !m.Empty {
-		return ClaimResult{}, operation.ErrInvalid("invalid_claim")
+		return nil, operation.ErrInvalid("invalid_claim")
 	}
-	claim, err := l.Ops.Claim(ctx, id, nil)
-	return ClaimResult{Operation: claim}, err
+	return l.Ops.Claim(ctx, id)
 }
 
 func (l *Local) Report(ctx context.Context, _ Grant, id string, m ReportMessage) error {

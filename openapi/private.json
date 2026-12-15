@@ -32,132 +32,8 @@
         ],
         "type": "object"
       },
-      "CanaryClaimRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "token": {
-            "pattern": "^[a-f0-9]{64}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "token"
-        ],
-        "type": "object"
-      },
-      "CanaryReportRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "provider_request_id": {
-            "type": "string"
-          },
-          "provider_revision": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string"
-          },
-          "worker_request_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "token",
-          "provider_revision",
-          "worker_request_id",
-          "provider_request_id"
-        ],
-        "type": "object"
-      },
-      "CanaryWakeRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "payload": {
-            "description": "The exact signed grant: compact ASCII JSON with sorted keys.",
-            "type": "string"
-          },
-          "signature": {
-            "description": "Base64 RSASSA_PKCS1_V1_5_SHA_256 signature over the payload bytes.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "payload",
-          "signature"
-        ],
-        "type": "object"
-      },
-      "Claim": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "enum": [
-              "deploy",
-              "reconcile_deploy",
-              "observe",
-              "verify_approval"
-            ],
-            "type": "string"
-          },
-          "approval": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Envelope"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "attempt_id": {
-            "type": "string"
-          },
-          "claim_version": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "digest": {
-            "type": "string"
-          },
-          "operation_id": {
-            "type": "string"
-          },
-          "project": {
-            "type": "string"
-          },
-          "ssm_scope": {
-            "$ref": "#/components/schemas/Scope"
-          }
-        },
-        "required": [
-          "action",
-          "claim_version",
-          "attempt_id",
-          "digest",
-          "operation_id",
-          "project",
-          "approval"
-        ],
-        "type": "object"
-      },
       "Empty": {
         "additionalProperties": false,
-        "type": "object"
-      },
-      "Envelope": {
-        "additionalProperties": false,
-        "properties": {
-          "payload": {
-            "type": "string"
-          },
-          "signature": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "payload",
-          "signature"
-        ],
         "type": "object"
       },
       "EnvelopeRequest": {
@@ -288,10 +164,6 @@
           "project": {
             "type": "string"
           },
-          "promotion": {
-            "$ref": "#/components/schemas/PromotionSummary",
-            "description": "Latest promotion. Only the single-operation lookup returns it."
-          },
           "provider_action_id": {
             "type": [
               "string",
@@ -389,158 +261,6 @@
         },
         "required": [
           "operations"
-        ],
-        "type": "object"
-      },
-      "PromotionClaim": {
-        "additionalProperties": false,
-        "properties": {
-          "client_token": {
-            "type": "string"
-          },
-          "envelope": {
-            "$ref": "#/components/schemas/Envelope"
-          },
-          "execution_id": {
-            "type": "string"
-          },
-          "forward_execution_id": {
-            "type": "string"
-          },
-          "phase": {
-            "type": "string"
-          },
-          "version": {
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "phase",
-          "version",
-          "execution_id",
-          "forward_execution_id",
-          "envelope",
-          "client_token"
-        ],
-        "type": "object"
-      },
-      "PromotionClaimRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "promotion": {
-            "enum": [
-              true
-            ],
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "promotion"
-        ],
-        "type": "object"
-      },
-      "PromotionReportRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "approval_id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "evidence_digest": {
-            "description": "A sha256 digest when passed, otherwise empty.",
-            "type": "string"
-          },
-          "execution_id": {
-            "description": "Execution UUID. May be empty only with the hold outcome.",
-            "type": "string"
-          },
-          "outcome": {
-            "enum": [
-              "running",
-              "passed",
-              "failed",
-              "hold"
-            ],
-            "type": "string"
-          },
-          "phase": {
-            "enum": [
-              "forward",
-              "recovery"
-            ],
-            "type": "string"
-          },
-          "promotion": {
-            "enum": [
-              true
-            ],
-            "type": "boolean"
-          },
-          "version": {
-            "format": "int64",
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "promotion",
-          "phase",
-          "version",
-          "approval_id",
-          "execution_id",
-          "outcome",
-          "evidence_digest"
-        ],
-        "type": "object"
-      },
-      "PromotionSummary": {
-        "additionalProperties": false,
-        "properties": {
-          "due_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "evidence_digest": {
-            "type": "string"
-          },
-          "execution_id": {
-            "type": "string"
-          },
-          "forward_execution_id": {
-            "type": "string"
-          },
-          "outcome": {
-            "type": "string"
-          },
-          "payload_sha256": {
-            "type": "string"
-          },
-          "phase": {
-            "type": "string"
-          },
-          "retry_sha256": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "version": {
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "state",
-          "phase",
-          "version",
-          "execution_id",
-          "forward_execution_id",
-          "due_at",
-          "outcome",
-          "payload_sha256"
         ],
         "type": "object"
       },
@@ -1038,78 +758,6 @@
         ],
         "type": "object"
       },
-      "SSMReportRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "attempt_id": {
-            "type": "string"
-          },
-          "claim_version": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "gate_command_id": {
-            "type": "string"
-          },
-          "gate_evidence_digest": {
-            "type": "string"
-          },
-          "gate_failure": {
-            "type": "string"
-          },
-          "gate_outcome": {
-            "type": "string"
-          },
-          "observed_digest": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "attempt_id",
-          "claim_version",
-          "observed_digest",
-          "revision",
-          "gate_command_id",
-          "gate_evidence_digest",
-          "gate_outcome"
-        ],
-        "type": "object"
-      },
-      "Scope": {
-        "additionalProperties": false,
-        "properties": {
-          "binding_digest": {
-            "type": "string"
-          },
-          "deployment": {
-            "type": "string"
-          },
-          "policy_revision": {
-            "type": "string"
-          },
-          "source_repository": {
-            "type": "string"
-          },
-          "worker_arn": {
-            "type": "string"
-          },
-          "worker_role_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deployment",
-          "policy_revision",
-          "source_repository",
-          "binding_digest",
-          "worker_arn",
-          "worker_role_id"
-        ],
-        "type": "object"
-      },
       "WrittenPipeline": {
         "additionalProperties": false,
         "properties": {
@@ -1150,7 +798,7 @@
     }
   },
   "info": {
-    "description": "Paused managed profile (BEACON_MODE=private-api-paused), reached only through the Release Tooling proxy. x-jaws-exposure lists the API gateways that forward each route: the private VPC endpoint API and, for opted-in projects, the hosted CI API. General Worker dispatch is paused; only enrolled canary, SSM and promotion routes hand out work.",
+    "description": "Paused managed profile (BEACON_MODE=private-api-paused), reached only through the Release Tooling proxy. x-jaws-exposure lists the API gateways that forward each route: the private VPC endpoint API and, for opted-in projects, the hosted CI API. General Worker dispatch is paused; only the releases that Beacon runs hand out work.",
     "title": "JAWS Beacon private API",
     "version": "1"
   },
@@ -1409,7 +1057,7 @@
     },
     "/v1/projects/{project}/operations/{operation_id}": {
       "get": {
-        "description": "The operation keeps its own status. When a promotion has started, the promotion object summarizes its latest journal entry and identifies the approval and retry inputs by digest only.",
+        "description": "The operation as it stands now. Its history is under events.",
         "operationId": "get-operation",
         "parameters": [
           {
@@ -1607,355 +1255,6 @@
         "x-jaws-role": "issuer"
       }
     },
-    "/v1/projects/{project}/operations/{operation_id}/canary/claim": {
-      "post": {
-        "description": "Returns the reserved signed grant to the Worker holding the wake token, exactly once. Registered only while a canary run is bound in the Tooling configuration.",
-        "operationId": "claim-canary",
-        "parameters": [
-          {
-            "description": "Enrolled project label.",
-            "in": "path",
-            "name": "project",
-            "required": true,
-            "schema": {
-              "description": "Enrolled project label.",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Operation UUID returned by admission.",
-            "in": "path",
-            "name": "operation_id",
-            "required": true,
-            "schema": {
-              "description": "Operation UUID returned by admission.",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CanaryClaimRequest"
-              }
-            }
-          },
-          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "proxyCertificate": [],
-            "proxyPrincipal": []
-          }
-        ],
-        "summary": "Claim the canary grant",
-        "x-jaws-exposure": [
-          "private"
-        ],
-        "x-jaws-role": "worker"
-      }
-    },
-    "/v1/projects/{project}/operations/{operation_id}/canary/report": {
-      "post": {
-        "description": "Completes the operation on the claiming Worker's changed provider revision with an empty 204. Registered only while a canary run is bound in the Tooling configuration.",
-        "operationId": "report-canary",
-        "parameters": [
-          {
-            "description": "Enrolled project label.",
-            "in": "path",
-            "name": "project",
-            "required": true,
-            "schema": {
-              "description": "Enrolled project label.",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Operation UUID returned by admission.",
-            "in": "path",
-            "name": "operation_id",
-            "required": true,
-            "schema": {
-              "description": "Operation UUID returned by admission.",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CanaryReportRequest"
-              }
-            }
-          },
-          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "proxyCertificate": [],
-            "proxyPrincipal": []
-          }
-        ],
-        "summary": "Report the canary result",
-        "x-jaws-exposure": [
-          "private"
-        ],
-        "x-jaws-role": "worker"
-      }
-    },
-    "/v1/projects/{project}/operations/{operation_id}/canary/wake": {
-      "post": {
-        "description": "Verifies the signed grant, spends the single-use wake marker, reserves the operation and invokes the numbered Worker synchronously. A 503 after the marker is spent holds the operation for reconciliation and is never retried. Registered only while a canary run is bound in the Tooling configuration.",
-        "operationId": "wake-canary",
-        "parameters": [
-          {
-            "description": "Enrolled project label.",
-            "in": "path",
-            "name": "project",
-            "required": true,
-            "schema": {
-              "description": "Enrolled project label.",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Operation UUID returned by admission.",
-            "in": "path",
-            "name": "operation_id",
-            "required": true,
-            "schema": {
-              "description": "Operation UUID returned by admission.",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CanaryWakeRequest"
-              }
-            }
-          },
-          "description": "A JSON object of 1 to 16384 bytes with exactly the documented fields.",
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Accepted"
-                }
-              }
-            },
-            "description": "Accepted"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "proxyCertificate": [],
-            "proxyPrincipal": []
-          }
-        ],
-        "summary": "Wake the canary Worker once",
-        "x-jaws-exposure": [
-          "private"
-        ],
-        "x-jaws-role": "canary_operator"
-      }
-    },
     "/v1/projects/{project}/operations/{operation_id}/cancel": {
       "post": {
         "description": "Returns 200 with status cancelled, or 202 with status cancelling while an issued launch claim may still reach the provider. Completed work is refused with 409 operation_completed.",
@@ -2094,7 +1393,7 @@
     },
     "/v1/projects/{project}/operations/{operation_id}/claim": {
       "post": {
-        "description": "Returns 200 with a leased claim, or an empty 204 when no work is available to this Worker. General dispatch is paused: without an enrolled route the project's Worker receives 409 dispatch_paused. An enrolled SSM Worker sends {} and an enrolled promotion Worker sends {\"promotion\":true} on the same path. Workers decode the claim strictly. The Worker of a project whose releases Beacon runs names its enrollment and gets one instruction.",
+        "description": "Returns 200 with a leased claim, or an empty 204 when no work is available to this Worker. General dispatch is paused: unless Beacon runs the project's releases, its Worker receives 409 dispatch_paused. The Worker of a project whose releases Beacon runs names its enrollment and gets one instruction.",
         "operationId": "claim-operation",
         "parameters": [
           {
@@ -2122,17 +1421,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/Empty"
-                  },
-                  {
-                    "$ref": "#/components/schemas/PromotionClaimRequest"
-                  },
-                  {
-                    "$ref": "#/components/schemas/ReleaseClaimRequest"
-                  }
-                ]
+                "$ref": "#/components/schemas/ReleaseClaimRequest"
               }
             }
           },
@@ -2144,17 +1433,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/Claim"
-                    },
-                    {
-                      "$ref": "#/components/schemas/PromotionClaim"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ReleaseInstruction"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/ReleaseInstruction"
                 }
               }
             },
@@ -2310,7 +1589,7 @@
     },
     "/v1/projects/{project}/operations/{operation_id}/report": {
       "post": {
-        "description": "An accepted report is an empty 204. A stale or mismatched report is a 409 and advances nothing. General dispatch is paused: without an enrolled route the project's Worker receives 409 dispatch_paused. A Worker of such a project reports what its host answered. The SSM form carries the offline gate receipt; the promotion form names the phase outcome.",
+        "description": "An accepted report is an empty 204. A stale or mismatched report is a 409 and advances nothing. General dispatch is paused: unless Beacon runs the project's releases, its Worker receives 409 dispatch_paused. The Worker of such a project reports what its host answered.",
         "operationId": "report-operation",
         "parameters": [
           {
@@ -2338,17 +1617,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/SSMReportRequest"
-                  },
-                  {
-                    "$ref": "#/components/schemas/PromotionReportRequest"
-                  },
-                  {
-                    "$ref": "#/components/schemas/ReleaseReportRequest"
-                  }
-                ]
+                "$ref": "#/components/schemas/ReleaseReportRequest"
               }
             }
           },

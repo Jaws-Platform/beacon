@@ -5,37 +5,38 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
 
 // API roles a private principal can hold.
 const (
-	RoleReader         = "reader"
-	RoleSubmitter      = "submitter"
-	RoleCanceller      = "canceller"
-	RoleIssuer         = "issuer"
-	RoleWorker         = "worker"
-	RoleCanaryOperator = "canary_operator"
-	RolePublisher      = "publisher"
+	RoleReader    = "reader"
+	RoleSubmitter = "submitter"
+	RoleCanceller = "canceller"
+	RoleIssuer    = "issuer"
+	RoleWorker    = "worker"
+	RolePublisher = "publisher"
 )
 
 var (
 	roleID    = regexp.MustCompile(`^AROA[A-Z0-9]{12,28}$`)
 	sessionID = regexp.MustCompile(`^(AROA[A-Z0-9]{12,28}):[A-Za-z0-9_+=,.@-]{2,64}$`)
-	knownRole = []string{RoleReader, RoleSubmitter, RoleCanceller, RoleIssuer, RoleWorker, RoleCanaryOperator, RolePublisher}
+	knownRole = []string{RoleReader, RoleSubmitter, RoleCanceller, RoleIssuer, RoleWorker, RolePublisher}
+	// ecrSource is a private ECR repository URI.
+	ecrSource = regexp.MustCompile(`^([0-9]{12})\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+(?:[._/-][a-z0-9]+)*$`)
 )
 
 // Grants maps each project to the API roles of its immutable IAM role IDs.
 type Grants map[string]map[string][]string
 
 func dedicated(roles []string) bool {
-	return len(roles) == 1 && (roles[0] == RoleWorker || roles[0] == RoleCanaryOperator || roles[0] == RolePublisher)
+	return len(roles) == 1 && (roles[0] == RoleWorker || roles[0] == RolePublisher)
 }
 
-// ParseGrants validates BEACON_PROJECT_GRANTS. A Worker, canary operator or CI
-// publisher holds no other role and belongs to one project.
+// ParseGrants validates BEACON_PROJECT_GRANTS. A Worker or CI publisher holds
+// no other role and belongs to one project.
 func ParseGrants(serialized string) (Grants, error) {
 	var grants Grants
 	if err := json.Unmarshal([]byte(serialized), &grants); err != nil {
@@ -50,6 +51,9 @@ func ParseGrants(serialized string) (Grants, error) {
 			return nil, errors.New("Invalid Beacon project or empty bindings")
 		}
 		for principal, roles := range bindings {
+			if slices.Contains(roles, "canary_operator") {
+				return nil, errors.New("BEACON_PROJECT_GRANTS names the canary_operator role, which was removed with the one-operation canary")
+			}
 			if !roleID.MatchString(principal) || len(roles) == 0 ||
 				slices.ContainsFunc(roles, func(role string) bool { return !slices.Contains(knownRole, role) }) {
 				return nil, errors.New("Beacon grants require IAM role IDs and known API roles")
@@ -64,7 +68,7 @@ func ParseGrants(serialized string) (Grants, error) {
 	for _, bindings := range grants {
 		for principal, roles := range bindings {
 			if dedicated(roles) && seen[principal] != 1 {
-				return nil, errors.New("Each Worker, canary operator, or CI publisher must be dedicated to one project")
+				return nil, errors.New("Each Worker or CI publisher must be dedicated to one project")
 			}
 		}
 	}
@@ -110,7 +114,7 @@ func ParsePublishers(serialized string, grants Grants) (map[string]map[string]Pu
 			}
 			roles := grants[project][route.PublisherRoleID]
 			if !roleID.MatchString(route.PublisherRoleID) || len(roles) != 1 || roles[0] != RolePublisher ||
-				!promotion.ECRSource.MatchString(route.SourceRepository) || len(route.SourceRepository) > 350 ||
+				!ecrSource.MatchString(route.SourceRepository) || len(route.SourceRepository) > 350 ||
 				!operation.Label.MatchString(route.PolicyRevision) {
 				return nil, errors.New("CI publisher requires a dedicated role, exact ECR repository and current policy revision")
 			}
@@ -120,58 +124,9 @@ func ParsePublishers(serialized string, grants Grants) (map[string]map[string]Pu
 	return publishers, nil
 }
 
-// SSMRoute is one project's enrolled private SSM qualification.
-type SSMRoute struct {
-	Deployment    string
-	Revision      string
-	Repository    string
-	BindingDigest string
-	WorkerARN     string
-	WorkerRoleID  string
-}
-
-func (r SSMRoute) accepts(p operation.Publication) bool {
-	return p.Deployment == r.Deployment && p.PolicyRevision == r.Revision && p.SourceRepository == r.Repository
-}
-
-// Scope is the protected binding recorded with each admission on this route.
-func (r SSMRoute) Scope() operation.Scope {
-	return operation.Scope{Deployment: r.Deployment, PolicyRevision: r.Revision, SourceRepository: r.Repository,
-		BindingDigest: r.BindingDigest, WorkerARN: r.WorkerARN, WorkerRoleID: r.WorkerRoleID}
-}
-
-// ParseSSMRoutes validates BEACON_SSM_ROUTES, keyed by project. Each route
-// resolves its repository and revision from the project's CI publisher.
-func ParseSSMRoutes(serialized string, grants Grants, publishers map[string]map[string]Publisher, region string) (map[string]SSMRoute, error) {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(serialized), &raw); err != nil || raw == nil {
-		return nil, errors.New("BEACON_SSM_ROUTES must be keyed by project")
-	}
-	routes := map[string]SSMRoute{}
-	arns := map[string]bool{}
-	for project, entry := range raw {
-		var fields map[string]any
-		var route struct {
-			Deployment    string `json:"deployment"`
-			BindingDigest string `json:"binding_digest"`
-			WorkerARN     string `json:"worker_arn"`
-		}
-		if json.Unmarshal(entry, &fields) != nil || len(fields) != 3 || strictJSON(entry, &route) != nil {
-			return nil, errors.New("Invalid private SSM route")
-		}
-		arn := promotion.QualifiedLambda.FindStringSubmatch(route.WorkerARN)
-		if !operation.Label.MatchString(route.Deployment) || !operation.Digest.MatchString(route.BindingDigest) ||
-			arn == nil || arn[1] != region {
-			return nil, errors.New("SSM routes require a deployment, binding digest and regional Worker version ARN")
-		}
-		publisher, enrolled := publishers[project][route.Deployment]
-		workers := grants.Workers(project)
-		if !enrolled || len(workers) != 1 || arns[route.WorkerARN] {
-			return nil, errors.New("SSM routes require one enrolled publisher and a dedicated Worker role and version")
-		}
-		arns[route.WorkerARN] = true
-		routes[project] = SSMRoute{route.Deployment, publisher.PolicyRevision, publisher.SourceRepository,
-			route.BindingDigest, route.WorkerARN, workers[0]}
-	}
-	return routes, nil
+// strictJSON decodes data and refuses a member that target does not have.
+func strictJSON(data []byte, target any) error {
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	return dec.Decode(target)
 }

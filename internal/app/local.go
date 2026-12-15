@@ -161,14 +161,14 @@ func runLocal(ctx context.Context, env Environment, log *slog.Logger) error {
 		waker := scheduler.NewHTTPWaker(settings.wakeURL, wake, settings.wakeTimeout)
 		local.scheduler = &scheduler.Scheduler{Interval: settings.timing.Poll, Log: log, Jobs: []scheduler.Job{{
 			Name: settings.project, Send: waker.Send,
-			Due: func(ctx context.Context) ([]scheduler.Wake, error) { return dueWakes(ctx, ops, nil) },
+			Due: func(ctx context.Context) ([]scheduler.Wake, error) { return dueWakes(ctx, ops) },
 		}}}
 	}
 	return local.serve(ctx)
 }
 
-func dueWakes(ctx context.Context, ops *control.Operations, scope *operation.Scope) ([]scheduler.Wake, error) {
-	ids, err := ops.Due(ctx, scope)
+func dueWakes(ctx context.Context, ops *control.Operations) ([]scheduler.Wake, error) {
+	ids, err := ops.Due(ctx)
 	wakes := make([]scheduler.Wake, len(ids))
 	for i, id := range ids {
 		wakes[i] = scheduler.Wake{Project: ops.Project, OperationID: id}

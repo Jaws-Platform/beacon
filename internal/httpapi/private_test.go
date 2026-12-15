@@ -272,87 +272,13 @@ func TestPublisherHasOnlyBoundAdmission(t *testing.T) {
 	}
 }
 
-func TestSSMDispatchUsesOnlyTheEnrolledWorkerAndRequiresEvidence(t *testing.T) {
-	grants := baseGrants()
-	grants["orchard"][publisherRole] = []string{"publisher"}
-	route := map[string]string{"deployment": "service", "binding_digest": digest("b"),
-		"worker_arn": "arn:aws:lambda:us-east-1:111111111111:function:fixture:4"}
-	parse := func(parsed control.Grants, route map[string]string) (map[string]control.SSMRoute, error) {
-		serialized, _ := json.Marshal(map[string]any{"orchard": route})
-		return control.ParseSSMRoutes(string(serialized), parsed, publishers(t, parsed), "us-east-1")
-	}
-	var parsedGrants control.Grants
-	o := privateOrigin(t, grants, func(private *control.Private, parsed control.Grants) {
-		parsedGrants = parsed
-		private.Publishers = publishers(t, parsed)
-		routes, err := parse(parsed, route)
-		if err != nil {
-			t.Fatal(err)
-		}
-		private.SSMRoutes = routes
-	})
-	o.expect("POST", "orchard", "", publisherRole, publicationRequest("run-1", nil), 400, "image_evidence_required")
-	created := o.expect("POST", "orchard", "", publisherRole,
-		publicationRequest("run-1", map[string]any{"evidence_digest": digest("e")}), 201, "")
-	if created["hold_reason"] != nil {
-		t.Fatalf("a routed admission is held: %v", created)
-	}
-	id := "/" + created["operation_id"].(string)
-	o.expect("POST", "orchard", id+"/claim", publisherRole, "{}", 403, "forbidden")
-	o.expect("POST", "orchard", id+"/claim", operatorRole, "{}", 403, "forbidden")
-	o.expect("POST", "orchard", id+"/claim", workerRole, `{"x":1}`, 400, "invalid_claim")
-	o.expect("POST", "orchard", id+"/claim", workerRole, `{"promotion":true}`, 404, "promotion_not_enrolled")
-	o.expect("POST", "orchard", id+"/report", workerRole, "{}", 400, "invalid_ssm_report")
-	claim := o.expect("POST", "orchard", id+"/claim", workerRole, "{}", 200, "")
-	scope := map[string]any{"deployment": "service", "policy_revision": "reviewed-2", "source_repository": ecrRepository,
-		"binding_digest": digest("b"), "worker_arn": route["worker_arn"], "worker_role_id": workerRole}
-	if claim["action"] != "deploy" || !canonical.Equal(claim["ssm_scope"], scope) || claim["approval"] != nil || len(claim) != 8 {
-		t.Fatalf("claim = %v", claim)
-	}
-	o.expect("POST", "orchard", id+"/claim", workerRole, "{}", 204, "")
-	receipt := map[string]any{"attempt_id": claim["attempt_id"], "claim_version": 1, "observed_digest": digest("a"),
-		"revision": "rev-2", "gate_command_id": missingID, "gate_outcome": "passed", "gate_evidence_digest": digest("c")}
-	body := func(changes map[string]any) string {
-		report := map[string]any{}
-		for key, value := range receipt {
-			report[key] = value
-		}
-		for key, value := range changes {
-			report[key] = value
-		}
-		encoded, _ := json.Marshal(report)
-		return string(encoded)
-	}
-	o.expect("POST", "orchard", id+"/report", workerRole, body(map[string]any{"gate_failure": "command_failed"}), 400, "invalid_ssm_report")
-	o.expect("POST", "orchard", id+"/report", workerRole, body(map[string]any{"claim_version": 0}), 400, "invalid_ssm_report")
-	o.expect("POST", "orchard", id+"/report", workerRole, body(map[string]any{"claim_version": 2}), 409, "stale_claim")
-	o.expect("POST", "orchard", id+"/report", workerRole, body(map[string]any{"observed_digest": digest("f")}), 409, "deployed_digest_mismatch")
-	o.expect("POST", "orchard", id+"/report", publisherRole, body(nil), 403, "forbidden")
-	o.expect("POST", "orchard", id+"/report", workerRole, body(nil), 204, "")
-	if after := o.expect("GET", "orchard", id, workerRole, "", 200, ""); after["status"] != "completed" {
-		t.Fatalf("after the receipt: %v", after)
-	}
-	// An unknown operation under an enrolled route is still scoped to the Worker.
-	o.expect("POST", "orchard", "/"+missingID+"/claim", workerRole, "{}", 404, "operation_not_found")
-
-	unversioned := map[string]string{"deployment": "service", "binding_digest": digest("b"),
-		"worker_arn": "arn:aws:lambda:us-east-1:111111111111:function:fixture"}
-	otherDeployment := map[string]string{"deployment": "other", "binding_digest": digest("b"), "worker_arn": route["worker_arn"]}
-	otherRegion := map[string]string{"deployment": "service", "binding_digest": digest("b"),
-		"worker_arn": "arn:aws:lambda:eu-west-1:111111111111:function:fixture:4"}
-	for _, invalid := range []map[string]string{unversioned, otherDeployment, otherRegion} {
-		if _, err := parse(parsedGrants, invalid); err == nil {
-			t.Errorf("route %v was accepted", invalid)
-		}
-	}
-}
-
 func TestWorkerPrincipalCannotReceiveAnotherProjectOrPermission(t *testing.T) {
 	for _, bindings := range []map[string]map[string][]string{
 		{"orchard": {workerRole: {"worker", "issuer"}}},
 		{"orchard": {workerRole: {"worker"}}, "meadow": {workerRole: {"reader"}}},
 		{"orchard": {publisherRole: {"publisher", "submitter"}}},
 		{"orchard": {operatorRole: {"owner"}}},
+		{"orchard": {operatorRole: {"reader", "canary_operator"}}},
 		{"orchard": {"not-a-role-id": {"reader"}}},
 		{"orchard": {}},
 		{},
@@ -361,5 +287,9 @@ func TestWorkerPrincipalCannotReceiveAnotherProjectOrPermission(t *testing.T) {
 		if _, err := control.ParseGrants(string(serialized)); err == nil {
 			t.Errorf("grants %s were accepted", serialized)
 		}
+	}
+	if _, err := control.ParseGrants(`{"orchard":{"` + operatorRole + `":["canary_operator"]}}`); err == nil ||
+		!strings.Contains(err.Error(), "canary_operator role, which was removed") {
+		t.Errorf("the retired canary role = %v", err)
 	}
 }

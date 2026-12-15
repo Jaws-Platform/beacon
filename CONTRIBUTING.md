@@ -16,7 +16,7 @@ make test
 
 The optional commit-message hook uses the same commitlint rules as CI. The Node suite tests those rules, the scopes table, sample commit messages and the full commit pins on GitHub Actions. `make check-go` checks formatting, `go.mod` and vet. `make test` runs the Go tests against a disposable PostgreSQL, then builds the controller and PostgreSQL images and exercises a restart with DynamoDB Local and a fake Lambda endpoint, and WAL archiving to a stand-in bucket. [Controller design](docs/architecture/controller-design.md) says where each kind of change belongs.
 
-Keep deployment decisions in `internal/operation` and `internal/promotion` free of HTTP, SQL and AWS, and pass time and identifiers in as arguments. Use fictional projects and loopback endpoints in tests. After changing a route, run `make openapi` and commit the regenerated documents. `make parity` compares behavior with the last Python controller. `make rehearsal` runs the [released programs of every component](tests/rehearsal/README.md) together against stand-ins for AWS.
+Keep deployment decisions in `internal/operation` and `internal/release` free of HTTP, SQL and AWS, and pass time and identifiers in as arguments. Use fictional projects and loopback endpoints in tests. After changing a route, run `make openapi` and commit the regenerated documents. `make parity` compares behavior with the last Python controller. `make rehearsal` runs the [released programs of every component](tests/rehearsal/README.md) together against stand-ins for AWS.
 
 ## Commits
 
