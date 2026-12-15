@@ -6,7 +6,6 @@ import (
 	"github.com/Jaws-Platform/contract/pipeline"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
 
 // Action is what a request asks to do.
@@ -25,9 +24,6 @@ const (
 	ActionClaim
 	ActionReport
 	ActionRetry // a release only
-	ActionCanaryWake
-	ActionCanaryClaim
-	ActionCanaryReport
 )
 
 // Caller carries the credentials a request presented, as received.
@@ -49,7 +45,6 @@ type Grant struct {
 	Project   string
 	Actor     string // audit identity recorded with the caller's events
 	Publisher bool   // admission must carry a CI publication
-	Scoped    bool   // claim and report go to the enrolled SSM or promotion route
 }
 
 // Submission is a decoded admission request.
@@ -62,23 +57,12 @@ type Submission struct {
 
 // ClaimMessage describes the body of a claim request.
 type ClaimMessage struct {
-	Empty         bool // the body was {}
-	Promotion     bool // the body named the promotion discriminator
-	PromotionOnly bool // the body was exactly {"promotion":true}
+	Empty bool // the body was {}
 }
 
-// ReportMessage holds each report variant the body validly decodes as.
+// ReportMessage is the body of a report request.
 type ReportMessage struct {
-	Promotion       bool // the body named the promotion discriminator
-	Ordinary        *operation.Report
-	SSM             *operation.SSMReport
-	PromotionReport *promotion.Report
-}
-
-// ClaimResult is the issued claim of either kind, or neither.
-type ClaimResult struct {
-	Operation *operation.Claim
-	Promotion *promotion.Claim
+	Ordinary *operation.Report // nil unless the body is a valid ordinary report
 }
 
 var legacyID = regexp.MustCompile(`^r-[a-f0-9]{64}$`)

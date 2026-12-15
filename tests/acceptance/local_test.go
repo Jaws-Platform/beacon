@@ -180,7 +180,7 @@ func TestAdmissionReplayConflictAndLookup(t *testing.T) {
 		if len(listed.body) != 1 || len(operations) != 2 {
 			t.Fatalf("list = %s", listed.raw)
 		}
-		// Newest first, with the same shape as a lookup and no promotion summary.
+		// Newest first, with the same shape as a lookup.
 		if encode(operations[0]) != encode(second.body) || encode(operations[1]) != encode(created.body) {
 			t.Fatalf("list order = %s", listed.raw)
 		}

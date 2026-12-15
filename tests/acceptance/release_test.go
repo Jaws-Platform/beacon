@@ -21,7 +21,6 @@ const (
 func newReleases(t *testing.T) *private {
 	t.Helper()
 	p := newPrivate(t)
-	delete(p.settings, "BEACON_SSM_ROUTES")
 	p.settings["BEACON_PROJECT_GRANTS"] = encode(map[string]map[string][]string{
 		"weather": {operatorRole: {"reader", "issuer", "canceller"}, workerRole: {"worker"}, publisherRole: {"publisher"}},
 	})

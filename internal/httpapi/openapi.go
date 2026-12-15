@@ -15,16 +15,12 @@ import (
 	"github.com/Jaws-Platform/contract/pipeline"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 	"github.com/Jaws-Platform/beacon/internal/release"
 )
 
 // schemaNames resolves the type names two packages share.
 var schemaNames = map[reflect.Type]string{
 	reflect.TypeFor[operation.Claim]():     "Claim",
-	reflect.TypeFor[promotion.Claim]():     "PromotionClaim",
-	reflect.TypeFor[promotion.Summary]():   "PromotionSummary",
-	reflect.TypeFor[operation.SSMReport](): "SSMReportRequest",
 	reflect.TypeFor[operation.Envelope]():  "Envelope",
 	reflect.TypeFor[pipeline.Envelope]():   "ReleaseApproval",
 	reflect.TypeFor[pipeline.Project]():    "WrittenPipeline",
@@ -67,8 +63,8 @@ func (r *registry) describeAPI() {
 	document.Info.Title = "JAWS Beacon private API"
 	document.Info.Description = "Paused managed profile (BEACON_MODE=private-api-paused), reached only through the Release Tooling " +
 		"proxy. x-jaws-exposure lists the API gateways that forward each route: the private VPC endpoint API and, " +
-		"for opted-in projects, the hosted CI API. General Worker dispatch is paused; only enrolled canary, SSM and " +
-		"promotion routes hand out work."
+		"for opted-in projects, the hosted CI API. General Worker dispatch is paused; only the releases that Beacon " +
+		"runs hand out work."
 	document.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		schemeCertificate: {Type: "mutualTLS", Description: "The pinned client certificate of the Release Tooling proxy."},
 		schemePrincipal: {Type: "apiKey", In: "header", Name: "X-JAWS-Principal",
@@ -172,8 +168,7 @@ func Document(profile string) ([]byte, error) {
 	case "local":
 		options.Profile = Local
 	case "private":
-		// The enrolled canary routes are part of the profile's contract.
-		options.Profile, options.Canary = Private, unenrolled{}
+		options.Profile = Private
 	default:
 		return nil, fmt.Errorf("unknown API profile %q: use local or private", profile)
 	}
@@ -187,6 +182,3 @@ func Document(profile string) ([]byte, error) {
 	}
 	return document.Bytes(), nil
 }
-
-// unenrolled stands in for the canary when only its routes are described.
-type unenrolled struct{ CanaryService }

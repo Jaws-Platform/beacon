@@ -17,7 +17,6 @@ import (
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/httpapi"
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
 
 const (
@@ -35,8 +34,8 @@ type service struct {
 	calls     []string
 	authorize func(control.Access) (control.Grant, error)
 	submit    func(control.Submission) (operation.State, *operation.Publication, bool, error)
-	lookup    func() (operation.State, *promotion.Summary, error)
-	claim     func(control.ClaimMessage) (control.ClaimResult, error)
+	lookup    func() (operation.State, error)
+	claim     func(control.ClaimMessage) (*operation.Claim, error)
 	report    func(control.ReportMessage) error
 	cancel    func() (operation.State, bool, error)
 }
@@ -93,12 +92,12 @@ func (s *service) List(context.Context, control.Grant) ([]operation.State, error
 	return []operation.State{state}, nil
 }
 
-func (s *service) Lookup(context.Context, control.Grant, string) (operation.State, *promotion.Summary, error) {
+func (s *service) Lookup(context.Context, control.Grant, string) (operation.State, error) {
 	s.record("lookup")
 	if s.lookup != nil {
 		return s.lookup()
 	}
-	return state, nil, nil
+	return state, nil
 }
 
 func (s *service) Events(context.Context, control.Grant, string) ([]control.StoredEvent, error) {
@@ -122,12 +121,12 @@ func (s *service) Cancel(context.Context, control.Grant, string) (operation.Stat
 	return cancelled, false, nil
 }
 
-func (s *service) Claim(_ context.Context, _ control.Grant, _ string, m control.ClaimMessage) (control.ClaimResult, error) {
+func (s *service) Claim(_ context.Context, _ control.Grant, _ string, m control.ClaimMessage) (*operation.Claim, error) {
 	s.record("claim")
 	if s.claim != nil {
 		return s.claim(m)
 	}
-	return control.ClaimResult{}, nil
+	return nil, nil
 }
 
 func (s *service) Report(_ context.Context, _ control.Grant, _ string, m control.ReportMessage) error {
@@ -225,19 +224,6 @@ func TestSubmitStatusesAndExactEncoding(t *testing.T) {
 	a.expect(a.send("GET", "/healthz", "", map[string]string{"Authorization": ""}), 200, `{"status":"ok"}`)
 }
 
-func TestLookupAddsOnlyTheLatestPromotionSummary(t *testing.T) {
-	a := local(t)
-	evidence := ""
-	a.service.lookup = func() (operation.State, *promotion.Summary, error) {
-		return state, &promotion.Summary{State: "active", Phase: "forward", Version: 2, Outcome: "claimed",
-			EvidenceDigest: &evidence, PayloadSHA256: strings.Repeat("0", 64)}, nil
-	}
-	want := strings.TrimSuffix(admitted, "}") + `,"promotion":{"state":"active","phase":"forward","version":2,"execution_id":"",` +
-		`"forward_execution_id":"","due_at":null,"outcome":"claimed","evidence_digest":"","payload_sha256":"` + strings.Repeat("0", 64) + `"}}`
-	a.expect(a.send("GET", one, "", nil), 200, want)
-	a.expect(a.send("GET", base, "", nil), 200, `{"operations":[`+admitted+`]}`)
-}
-
 func TestBodyLimitOnBothSides(t *testing.T) {
 	a := local(t)
 	largest := admission(16384 - len(admission(0)))
@@ -314,22 +300,16 @@ func TestClaimReportAndCancelStatuses(t *testing.T) {
 	if _, typed := empty.header["Content-Type"]; typed {
 		t.Fatalf("an empty response declared a Content-Type: %v", empty.header)
 	}
-	a.service.claim = func(m control.ClaimMessage) (control.ClaimResult, error) {
+	a.service.claim = func(m control.ClaimMessage) (*operation.Claim, error) {
 		if !m.Empty {
-			return control.ClaimResult{}, operation.ErrInvalid("invalid_claim")
+			return nil, operation.ErrInvalid("invalid_claim")
 		}
-		return control.ClaimResult{Operation: &operation.Claim{Action: "deploy", ClaimVersion: 1, AttemptID: attemptID,
-			Digest: digest("a"), OperationID: operationID, Project: "sample"}}, nil
+		return &operation.Claim{Action: "deploy", ClaimVersion: 1, AttemptID: attemptID,
+			Digest: digest("a"), OperationID: operationID, Project: "sample"}, nil
 	}
 	a.expect(a.send("POST", one+"/claim", `{}`, nil), 200, `{"action":"deploy","claim_version":1,"attempt_id":"`+attemptID+
 		`","digest":"`+digest("a")+`","operation_id":"`+operationID+`","project":"sample","approval":null}`)
 	a.expect(a.send("POST", one+"/claim", `{"x":1}`, nil), 400, `{"error":"invalid_claim"}`)
-	a.service.claim = func(control.ClaimMessage) (control.ClaimResult, error) {
-		return control.ClaimResult{Promotion: &promotion.Claim{Phase: "forward", Version: 3, ClientToken: "token",
-			Envelope: operation.Envelope{Payload: "cGF5bG9hZA==", Signature: "c2ln"}}}, nil
-	}
-	a.expect(a.send("POST", one+"/claim", `{"promotion":true}`, nil), 200, `{"phase":"forward","version":3,"execution_id":"",`+
-		`"forward_execution_id":"","envelope":{"payload":"cGF5bG9hZA==","signature":"c2ln"},"client_token":"token"}`)
 
 	report := `{"claim_version":1,"attempt_id":"` + attemptID + `","provider_action_id":"action-1","observed_digest":"` + digest("a") + `","healthy":true}`
 	a.service.report = func(m control.ReportMessage) error {
@@ -430,7 +410,7 @@ func TestUnexpectedFailuresAreOpaqueAndLoggedWithoutTheBody(t *testing.T) {
 		return operation.State{}, nil, false, errors.New("connection refused")
 	}
 	a.expect(a.send("POST", base, admission(0), map[string]string{"Authorization": "Bearer token"}), 500, `{"error":"database_error"}`)
-	a.service.lookup = func() (operation.State, *promotion.Summary, error) { panic("request-1 exploded") }
+	a.service.lookup = func() (operation.State, error) { panic("request-1 exploded") }
 	a.expect(a.send("GET", one, "", nil), 500, `{"error":"internal_error"}`)
 	logs := a.logs.String()
 	if !strings.Contains(logs, "connection refused") || !strings.Contains(logs, "submit-operation") || !strings.Contains(logs, "panicked") {
@@ -449,21 +429,13 @@ func TestLargestClaimsFitTheWorkerReadLimit(t *testing.T) {
 	a := local(t)
 	encoded := func(bytes int) string { return base64.StdEncoding.EncodeToString(make([]byte, bytes)) }
 	label := strings.Repeat("r", 128)
-	arn := "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:" + strings.Repeat("f", 64) + ":1234567890123456"
-	largest := map[string]control.ClaimResult{
-		"an approval verification": {Operation: &operation.Claim{Action: operation.ActionVerifyApproval, ClaimVersion: 1 << 53,
+	largest := map[string]*operation.Claim{
+		"an approval verification": {Action: operation.ActionVerifyApproval, ClaimVersion: 1 << 53,
 			AttemptID: attemptID, Digest: digest("a"), OperationID: operationID, Project: label,
-			Approval: &operation.Envelope{Payload: encoded(1200), Signature: encoded(64)}}},
-		"an SSM launch": {Operation: &operation.Claim{Action: operation.ActionReconcileDeploy, ClaimVersion: 1 << 53,
-			AttemptID: attemptID, Digest: digest("a"), OperationID: operationID, Project: label,
-			Scope: &operation.Scope{Deployment: label, PolicyRevision: label, SourceRepository: strings.Repeat("e", 350),
-				BindingDigest: digest("b"), WorkerARN: arn, WorkerRoleID: "AROA" + strings.Repeat("A", 28)}}},
-		"a promotion recovery": {Promotion: &promotion.Claim{Phase: "recovery", Version: 1 << 53, ExecutionID: operationID,
-			ForwardExecutionID: attemptID, ClientToken: operationID,
-			Envelope: operation.Envelope{Payload: encoded(1800), Signature: encoded(64)}}},
+			Approval: &operation.Envelope{Payload: encoded(1200), Signature: encoded(64)}},
 	}
 	for name, claim := range largest {
-		a.service.claim = func(control.ClaimMessage) (control.ClaimResult, error) { return claim, nil }
+		a.service.claim = func(control.ClaimMessage) (*operation.Claim, error) { return claim, nil }
 		got := a.send("POST", one+"/claim", `{}`, nil)
 		if got.status != 200 || len(got.body) > 4096 || strings.ContainsAny(got.body, " \n") {
 			t.Errorf("%s is %d bytes: %d %.80s", name, len(got.body), got.status, got.body)

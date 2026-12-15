@@ -14,7 +14,6 @@ import (
 	"github.com/Jaws-Platform/beacon/internal/canonical"
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 )
 
 // Response bodies. Field order and nullability are part of the v1 protocol.
@@ -37,7 +36,6 @@ type Operation struct {
 	LastObservedAt    *string                `json:"last_observed_at"`
 	CancelRequestedAt *string                `json:"cancel_requested_at"`
 	Publication       *operation.Publication `json:"publication,omitempty" doc:"Returned by a CI submission and its replays."`
-	Promotion         *promotion.Summary     `json:"promotion,omitempty" doc:"Latest promotion. Only the single-operation lookup returns it."`
 }
 
 type OperationList struct {
@@ -125,10 +123,6 @@ type EnvelopeRequest struct {
 
 type Empty struct{}
 
-type PromotionClaimRequest struct {
-	Promotion bool `json:"promotion" enum:"true"`
-}
-
 type ReportRequest struct {
 	ClaimVersion     int64  `json:"claim_version"`
 	AttemptID        string `json:"attempt_id" format:"uuid"`
@@ -136,32 +130,6 @@ type ReportRequest struct {
 	ObservedDigest   string `json:"observed_digest" pattern:"^sha256:[a-f0-9]{64}$"`
 	Healthy          bool   `json:"healthy"`
 	ApprovalResult   string `json:"approval_result,omitempty" enum:"valid,invalid,wrong_attempt" doc:"Required when reporting a verify_approval claim."`
-}
-
-type PromotionReportRequest struct {
-	Promotion      bool   `json:"promotion" enum:"true"`
-	Phase          string `json:"phase" enum:"forward,recovery"`
-	Version        int64  `json:"version" minimum:"1"`
-	ApprovalID     string `json:"approval_id" format:"uuid"`
-	ExecutionID    string `json:"execution_id" doc:"Execution UUID. May be empty only with the hold outcome."`
-	Outcome        string `json:"outcome" enum:"running,passed,failed,hold"`
-	EvidenceDigest string `json:"evidence_digest" doc:"A sha256 digest when passed, otherwise empty."`
-}
-
-type CanaryWakeRequest struct {
-	Payload   string `json:"payload" doc:"The exact signed grant: compact ASCII JSON with sorted keys."`
-	Signature string `json:"signature" doc:"Base64 RSASSA_PKCS1_V1_5_SHA_256 signature over the payload bytes."`
-}
-
-type CanaryClaimRequest struct {
-	Token string `json:"token" pattern:"^[a-f0-9]{64}$"`
-}
-
-type CanaryReportRequest struct {
-	Token             string `json:"token"`
-	ProviderRevision  string `json:"provider_revision"`
-	WorkerRequestID   string `json:"worker_request_id"`
-	ProviderRequestID string `json:"provider_request_id"`
 }
 
 type fields map[string]json.RawMessage
@@ -292,17 +260,6 @@ func decodeEnvelope(f fields) (operation.Envelope, error) {
 	return operation.Envelope{Payload: payloadText, Signature: signatureText}, nil
 }
 
-func decodeClaim(f fields) control.ClaimMessage {
-	_, promotion := f["promotion"]
-	return control.ClaimMessage{Empty: len(f) == 0, Promotion: promotion,
-		PromotionOnly: len(f) == 1 && string(f["promotion"]) == "true"}
-}
-
-func decodeReport(f fields) control.ReportMessage {
-	_, isPromotion := f["promotion"]
-	return control.ReportMessage{Promotion: isPromotion, Ordinary: ordinaryReport(f), SSM: ssmReport(f), PromotionReport: promotionReport(f)}
-}
-
 func ordinaryReport(f fields) *operation.Report {
 	var r operation.Report
 	var ok [5]bool
@@ -317,62 +274,6 @@ func ordinaryReport(f fields) *operation.Report {
 		return nil
 	}
 	return &r
-}
-
-func ssmReport(f fields) *operation.SSMReport {
-	var r operation.SSMReport
-	var ok [7]bool
-	r.AttemptID, ok[0] = f.match("attempt_id", operation.UUID)
-	r.ClaimVersion, ok[1] = f.integer("claim_version")
-	r.ObservedDigest, ok[2] = f.match("observed_digest", operation.Digest)
-	r.Revision, ok[3] = f.match("revision", operation.Label)
-	r.GateCommandID, ok[4] = f.match("gate_command_id", operation.UUID)
-	r.GateEvidenceDigest, ok[5] = f.match("gate_evidence_digest", operation.Digest)
-	r.GateOutcome, ok[6] = f.str("gate_outcome")
-	r.GateFailure, _ = f.str("gate_failure")
-	passed := r.GateOutcome == "passed" && len(f) == 7
-	failed := r.GateOutcome == "failed" && len(f) == 8 && (r.GateFailure == "command_failed" || r.GateFailure == "invalid_evidence")
-	if ok != [7]bool{true, true, true, true, true, true, true} || r.ClaimVersion <= 0 || !(passed || failed) {
-		return nil
-	}
-	return &r
-}
-
-func promotionReport(f fields) *promotion.Report {
-	var r promotion.Report
-	var ok [6]bool
-	r.Phase, ok[0] = f.str("phase")
-	r.Version, ok[1] = f.integer("version")
-	r.ApprovalID, ok[2] = f.str("approval_id")
-	r.ExecutionID, ok[3] = f.str("execution_id")
-	r.Outcome, ok[4] = f.str("outcome")
-	r.EvidenceDigest, ok[5] = f.str("evidence_digest")
-	if ok != [6]bool{true, true, true, true, true, true} || len(f) != 7 || string(f["promotion"]) != "true" || !r.Valid() {
-		return nil
-	}
-	return &r
-}
-
-func decodeCanaryWake(f fields) control.CanaryEnvelope {
-	payload, okPayload := f.str("payload")
-	signature, okSignature := f.str("signature")
-	return control.CanaryEnvelope{Payload: payload, Signature: signature,
-		WellFormed: f.only("payload", "signature") && okPayload && okSignature}
-}
-
-var canaryText = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-
-func decodeCanaryReport(f fields) (control.CanaryReport, error) {
-	var r control.CanaryReport
-	var ok [4]bool
-	r.Token, ok[0] = f.match("token", canaryText)
-	r.ProviderRevision, ok[1] = f.match("provider_revision", canaryText)
-	r.WorkerRequestID, ok[2] = f.match("worker_request_id", canaryText)
-	r.ProviderRequestID, ok[3] = f.match("provider_request_id", canaryText)
-	if ok != [4]bool{true, true, true, true} || len(f) != 4 {
-		return r, invalid("invalid_canary_report")
-	}
-	return r, nil
 }
 
 func btoi(value bool) int {

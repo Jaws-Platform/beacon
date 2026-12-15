@@ -69,9 +69,6 @@
           },
           "project": {
             "type": "string"
-          },
-          "ssm_scope": {
-            "$ref": "#/components/schemas/Scope"
           }
         },
         "required": [
@@ -233,10 +230,6 @@
           "project": {
             "type": "string"
           },
-          "promotion": {
-            "$ref": "#/components/schemas/PromotionSummary",
-            "description": "Latest promotion. Only the single-operation lookup returns it."
-          },
           "provider_action_id": {
             "type": [
               "string",
@@ -291,56 +284,6 @@
         },
         "required": [
           "operations"
-        ],
-        "type": "object"
-      },
-      "PromotionSummary": {
-        "additionalProperties": false,
-        "properties": {
-          "due_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "evidence_digest": {
-            "type": "string"
-          },
-          "execution_id": {
-            "type": "string"
-          },
-          "forward_execution_id": {
-            "type": "string"
-          },
-          "outcome": {
-            "type": "string"
-          },
-          "payload_sha256": {
-            "type": "string"
-          },
-          "phase": {
-            "type": "string"
-          },
-          "retry_sha256": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "version": {
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "state",
-          "phase",
-          "version",
-          "execution_id",
-          "forward_execution_id",
-          "due_at",
-          "outcome",
-          "payload_sha256"
         ],
         "type": "object"
       },
@@ -404,38 +347,6 @@
           "provider_action_id",
           "observed_digest",
           "healthy"
-        ],
-        "type": "object"
-      },
-      "Scope": {
-        "additionalProperties": false,
-        "properties": {
-          "binding_digest": {
-            "type": "string"
-          },
-          "deployment": {
-            "type": "string"
-          },
-          "policy_revision": {
-            "type": "string"
-          },
-          "source_repository": {
-            "type": "string"
-          },
-          "worker_arn": {
-            "type": "string"
-          },
-          "worker_role_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deployment",
-          "policy_revision",
-          "source_repository",
-          "binding_digest",
-          "worker_arn",
-          "worker_role_id"
         ],
         "type": "object"
       }
@@ -659,7 +570,7 @@
     },
     "/v1/projects/{project}/operations/{operation_id}": {
       "get": {
-        "description": "The operation keeps its own status. When a promotion has started, the promotion object summarizes its latest journal entry and identifies the approval and retry inputs by digest only.",
+        "description": "The operation as it stands now. Its history is under events.",
         "operationId": "get-operation",
         "parameters": [
           {

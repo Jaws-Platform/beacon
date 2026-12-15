@@ -1,6 +1,7 @@
 package operation
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -12,8 +13,6 @@ var (
 	timing = Timing{Poll: 30 * time.Second, Bake: 10 * time.Minute, MaxGap: 2 * time.Minute, Claim: time.Minute}
 	image  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	other  = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	route  = Scope{Deployment: "release", PolicyRevision: "reviewed-3", SourceRepository: "registry/weather",
-		BindingDigest: other, WorkerARN: "arn:fixture:2", WorkerRoleID: "AROAFIXTURE"}
 )
 
 func code(err error) string {
@@ -49,15 +48,14 @@ func TestAdmissionAndReplay(t *testing.T) {
 		t.Fatalf("admitted %+v with %+v", state, event)
 	}
 	publication := &Publication{Deployment: "release", PolicyRevision: "reviewed-3", SourceRepository: "registry/weather"}
-	held, _ := Admit("sample", Intent{RequestID: "r", Digest: image, Publication: publication}, "o", "a", start)
-	routed, recorded := Admit("sample", Intent{RequestID: "r", Digest: image, Publication: publication, Scope: &route}, "o", "a", start)
-	if held.HoldReason != HoldDispatchPaused || routed.HoldReason != "" || recorded.Detail.(map[string]any)["ssm_scope"] != &route {
-		t.Fatalf("publication holds: %q, %q", held.HoldReason, routed.HoldReason)
+	held, recorded := Admit("sample", Intent{RequestID: "r", Digest: image, Publication: publication}, "o", "a", start)
+	if detail := recorded.Detail.(map[string]any); held.HoldReason != HoldDispatchPaused || detail["publication"] != publication || len(detail) != 5 {
+		t.Fatalf("a publication was admitted as %q with %v", held.HoldReason, detail)
 	}
 
 	stored := Admission{Publication: publication}
-	if err := Replay(held, stored, Intent{Digest: image, Publication: publication, Scope: &route}); err != nil {
-		t.Fatalf("a retry after enrollment conflicted: %v", err)
+	if err := Replay(held, stored, Intent{Digest: image, Publication: publication}); err != nil {
+		t.Fatalf("a replay conflicted: %v", err)
 	}
 	changed := *publication
 	changed.PolicyRevision = "reviewed-4"
@@ -69,11 +67,7 @@ func TestAdmissionAndReplay(t *testing.T) {
 			t.Errorf("replay with %s = %q", name, got)
 		}
 	}
-	for blocker, want := range map[Blockers]string{
-		{}: "", {LegacyReserved: true, PromotionUnresolved: true}: "legacy_request_id_reserved",
-		{PromotionUnresolved: true, QualificationActive: true}: "production_execution_must_be_reconciled",
-		{QualificationActive: true}:                            "ssm_run_already_active",
-	} {
+	for blocker, want := range map[Blockers]string{{}: "", {LegacyReserved: true}: "legacy_request_id_reserved"} {
 		if got := code(blocker.Check()); got != want {
 			t.Errorf("%+v refused with %q, want %q", blocker, got, want)
 		}
@@ -84,13 +78,13 @@ func TestAdmissionAndReplay(t *testing.T) {
 // from values alone.
 func TestQualificationLifecycle(t *testing.T) {
 	now := start
-	state, events, claim := DecideClaim(admitted(), Admission{}, nil, nil, now, timing)
+	state, events, claim := DecideClaim(admitted(), Admission{}, nil, now, timing)
 	if claim == nil || claim.Action != ActionDeploy || claim.ClaimVersion != 1 || state.Status != Deploying ||
 		state.NextCheckAt != now.Add(time.Minute) || !reflect.DeepEqual(types(events), []string{"claimed"}) {
 		t.Fatalf("launch claim = %+v, state %+v", claim, state)
 	}
 	// A duplicate wake inside the lease gets nothing and changes nothing.
-	if same, events, duplicate := DecideClaim(state, Admission{}, nil, nil, now.Add(59*time.Second), timing); duplicate != nil || events != nil || same != state {
+	if same, events, duplicate := DecideClaim(state, Admission{}, nil, now.Add(59*time.Second), timing); duplicate != nil || events != nil || same != state {
 		t.Fatal("a duplicate wake received a claim")
 	}
 
@@ -122,7 +116,7 @@ func TestQualificationLifecycle(t *testing.T) {
 		t.Helper()
 		now = now.Add(advance)
 		var claimed, reported []Event
-		state, claimed, claim = DecideClaim(state, Admission{}, nil, nil, now, timing)
+		state, claimed, claim = DecideClaim(state, Admission{}, nil, now, timing)
 		if claim == nil || claim.Action != ActionObserve {
 			t.Fatalf("no observation claim at %s: %+v", now, state)
 		}
@@ -135,7 +129,7 @@ func TestQualificationLifecycle(t *testing.T) {
 
 	// The provider action is pinned by the first report.
 	now = now.Add(30 * time.Second)
-	pinned, _, moved := DecideClaim(state, Admission{}, nil, nil, now, timing)
+	pinned, _, moved := DecideClaim(state, Admission{}, nil, now, timing)
 	if _, _, _, err := DecideReport(pinned, Admission{}, healthy(moved, "action-2"), now, timing); code(err) != "provider_action_mismatch" {
 		t.Fatalf("a different provider action = %v", err)
 	}
@@ -174,7 +168,7 @@ func TestQualificationLifecycle(t *testing.T) {
 	}
 	now = now.Add(time.Second)
 	pending := &Approval{ID: 7, Envelope: Envelope{Payload: "cGF5bG9hZA==", Signature: "c2lnbmF0dXJl"}}
-	state, _, claim = DecideClaim(state, Admission{}, nil, pending, now, timing)
+	state, _, claim = DecideClaim(state, Admission{}, pending, now, timing)
 	if claim.Action != ActionVerifyApproval || *claim.Approval != pending.Envelope || state.ClaimApprovalID != 7 {
 		t.Fatalf("verification claim = %+v", claim)
 	}
@@ -209,8 +203,8 @@ func TestQualificationLifecycle(t *testing.T) {
 }
 
 func TestExpiredLaunchReconcilesTheSameAttempt(t *testing.T) {
-	state, _, launch := DecideClaim(admitted(), Admission{}, nil, nil, start, timing)
-	state, _, reconcile := DecideClaim(state, Admission{}, nil, nil, start.Add(time.Minute), timing)
+	state, _, launch := DecideClaim(admitted(), Admission{}, nil, start, timing)
+	state, _, reconcile := DecideClaim(state, Admission{}, nil, start.Add(time.Minute), timing)
 	if reconcile == nil || reconcile.Action != ActionReconcileDeploy || reconcile.AttemptID != launch.AttemptID ||
 		reconcile.ClaimVersion != 2 || state.Status != Deploying || state.HoldReason != "uncertain_deployment" {
 		t.Fatalf("reconciliation claim = %+v, state %+v", reconcile, state)
@@ -237,12 +231,12 @@ func TestCancellation(t *testing.T) {
 	if code(CheckApprovable(idle)) != "operation_cancelled" {
 		t.Fatal("a cancelled operation accepted an approval")
 	}
-	if _, _, claim := DecideClaim(idle, Admission{}, nil, nil, start.Add(time.Hour), timing); claim != nil {
+	if _, _, claim := DecideClaim(idle, Admission{}, nil, start.Add(time.Hour), timing); claim != nil {
 		t.Fatal("a cancelled operation was claimed")
 	}
 
 	// A launch may already have reached the provider: wait for its report.
-	launching, _, launch := DecideClaim(admitted(), Admission{}, nil, nil, start, timing)
+	launching, _, launch := DecideClaim(admitted(), Admission{}, nil, start, timing)
 	waiting, events, pending, err := DecideCancel(launching, "canceller", start.Add(time.Second))
 	if err != nil || !pending || waiting.Status != Cancelling || waiting.HoldReason != "cancellation_pending" ||
 		waiting.ClaimVersion != launch.ClaimVersion || waiting.NextCheckAt != launching.NextCheckAt ||
@@ -258,7 +252,7 @@ func TestCancellation(t *testing.T) {
 		t.Fatalf("after the in-flight report: %+v %v", done, err)
 	}
 	// If that report never arrives, the next claim reconciles before cancelling.
-	_, _, reconcile := DecideClaim(waiting, Admission{}, nil, nil, start.Add(time.Minute), timing)
+	_, _, reconcile := DecideClaim(waiting, Admission{}, nil, start.Add(time.Minute), timing)
 	if reconcile == nil || reconcile.Action != ActionReconcileDeploy {
 		t.Fatalf("claim while cancelling = %+v", reconcile)
 	}
@@ -273,55 +267,22 @@ func TestCancellation(t *testing.T) {
 	}
 }
 
-func TestPrivateQualification(t *testing.T) {
-	scoped := Admission{Scope: &route}
-	drifted := route
-	drifted.PolicyRevision = "reviewed-4"
+// An operation admitted to the retired SSM qualification keeps its record,
+// and no ordinary claim or report acts on it.
+func TestRetiredQualificationIsNeverDispatched(t *testing.T) {
+	var stored Admission
+	if err := json.Unmarshal([]byte(`{"publication":null,"ssm_scope":{"deployment":"release","worker_arn":"arn:fixture:2"}}`), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Retired() || (Admission{}).Retired() || (Admission{SSMScope: json.RawMessage("null")}).Retired() {
+		t.Fatalf("retired = %v", stored.Retired())
+	}
 	state := admitted()
-	for name, scope := range map[string]*Scope{"no scope": nil, "a drifted scope": &drifted} {
-		if _, events, claim := DecideClaim(state, scoped, scope, nil, start, timing); claim != nil || events != nil {
-			t.Errorf("a caller with %s received a claim", name)
-		}
+	if next, events, claim := DecideClaim(state, stored, nil, start, timing); claim != nil || events != nil || next != state {
+		t.Fatalf("a retired qualification was claimed: %+v", claim)
 	}
-	state, _, claim := DecideClaim(state, scoped, &route, nil, start, timing)
-	if claim == nil || claim.Scope == nil || *claim.Scope != route {
-		t.Fatalf("scoped claim = %+v", claim)
-	}
-	receipt := SSMReport{AttemptID: claim.AttemptID, ClaimVersion: 1, ObservedDigest: image, Revision: "revision-9",
-		GateCommandID: "command", GateEvidenceDigest: other, GateOutcome: "passed"}
-	if _, _, _, err := DecideReport(state, scoped, healthy(claim, "action"), start, timing); code(err) != "ssm_report_required" {
-		t.Fatalf("an ordinary report on a scoped run = %v", err)
-	}
-	if _, _, err := DecideSSMReport(state, scoped, receipt, drifted, start); code(err) != "ssm_scope_changed" {
-		t.Fatalf("a receipt under a drifted scope = %v", err)
-	}
-	wrong := receipt
-	wrong.ObservedDigest = other
-	if _, _, err := DecideSSMReport(state, scoped, wrong, route, start); code(err) != "deployed_digest_mismatch" {
-		t.Fatalf("a receipt for another digest = %v", err)
-	}
-	passed, events, err := DecideSSMReport(state, scoped, receipt, route, start)
-	if err != nil || passed.Status != Completed || !passed.NextCheckAt.IsZero() || passed.ProviderActionID != "revision-9" ||
-		!reflect.DeepEqual(types(events), []string{"ssm_gate_passed", "completed"}) {
-		t.Fatalf("after the receipt: %+v %v", passed, err)
-	}
-	failure := receipt
-	failure.GateOutcome, failure.GateFailure = "failed", "command_failed"
-	failed, events, err := DecideSSMReport(state, scoped, failure, route, start)
-	if err != nil || failed.HoldReason != HoldSSMGateFailed || events[0].Detail.(map[string]any)["gate_failure"] != "command_failed" {
-		t.Fatalf("after a failed gate: %+v %v", failed, err)
-	}
-	if _, _, claim := DecideClaim(failed, scoped, &route, nil, start.Add(time.Hour), timing); claim != nil {
-		t.Fatal("a failed gate was claimed again")
-	}
-
-	// The run window closes twenty minutes after admission, for claims and receipts.
-	late := start.Add(SSMRunTimeout)
-	if _, _, err := DecideSSMReport(state, scoped, receipt, route, late); code(err) != "stale_claim" {
-		t.Fatalf("a receipt after the window = %v", err)
-	}
-	timedOut, events, claim := DecideClaim(state, scoped, &route, nil, late, timing)
-	if claim != nil || timedOut.HoldReason != HoldSSMTimedOut || !reflect.DeepEqual(types(events), []string{HoldSSMTimedOut}) {
-		t.Fatalf("a claim after the window: %+v %+v", claim, timedOut)
+	state, _, claim := DecideClaim(state, Admission{}, nil, start, timing)
+	if _, _, _, err := DecideReport(state, stored, healthy(claim, "action"), start, timing); code(err) != "ssm_report_required" {
+		t.Fatalf("an ordinary report on a retired qualification = %v", err)
 	}
 }

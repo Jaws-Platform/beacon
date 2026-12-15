@@ -2,6 +2,8 @@
 
 The Go controller reads and writes the same PostgreSQL data, speaks the same v1 protocol and takes the same environment as Beacon v0.9.1. Replacing one with the other is an image change under the existing stop and writer-grant procedure. The PostgreSQL image changes with it: its storage helper is now the same executable. It needs no schema migration and no Worker or proxy change.
 
+This runbook records the cutover from v0.9.1. Later releases removed the SSM qualification, promotion and canary paths that it mentions, and refuse their settings at startup. [Retired release paths](../../README.md#retired-release-paths)
+
 Only one controller may run against a project's data at a time. Never start the replacement while the previous task is running.
 
 ## Compatibility

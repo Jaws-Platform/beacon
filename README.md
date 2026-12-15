@@ -69,12 +69,13 @@ The paired Tooling task runs `BEACON_MODE=private-api-paused` with
 exact mTLS client certificate and authorizes its IAM session assertion by
 project. Admissions, history, and cancellation are available to their
 specific grants. Ordinary Worker claims and reports return `dispatch_paused`.
+Only the [releases that Beacon runs](docs/releases.md) hand work to a Worker.
 
 ### CI image admission while paused
 
-The owner can provide optional `BEACON_CI_PUBLISHERS` bindings keyed by project and deployment. Each binding contains `publisher_role_id`, `source_repository`, and `policy_revision`. Give that role only the `publisher` grant and the exact private API project admission POST. A CI-enabled project uses publisher admission in place of the unbound legacy submission. It cannot share the canary project.
+The owner can provide optional `BEACON_CI_PUBLISHERS` bindings keyed by project and deployment. Each binding contains `publisher_role_id`, `source_repository`, and `policy_revision`. Give that role only the `publisher` grant and the exact private API project admission POST. A CI-enabled project uses publisher admission in place of the unbound legacy submission.
 
-Send the usual request ID and digest plus a `publication` object with `source_repository`, `deployment`, `policy_revision`, and optional `evidence_digest`. Beacon checks the authenticated publisher and protected binding and commits the publication with the admission event. An identical retry returns the original operation and publication. Changing the image or evidence under the same request ID is a conflict. Without an enrolled SSM route, the operation reports `dispatch_paused` and is neither due nor claimable. The evidence digest is an audit reference for later gate verification.
+Send the usual request ID and digest plus a `publication` object with `source_repository`, `deployment`, `policy_revision`, and optional `evidence_digest`. Beacon checks the authenticated publisher and protected binding and commits the publication with the admission event. An identical retry returns the original operation and publication. Changing the image or evidence under the same request ID is a conflict. Outside a release that Beacon runs, the operation reports `dispatch_paused` and is neither due nor claimable. The evidence digest is an audit reference.
 
 
 
@@ -90,132 +91,18 @@ schema or rewrite history. At every start, the image adds the
 which PostgreSQL runs for each completed WAL file. Neither overwrites an
 existing object.
 
-### Private SSM qualification
+### Retired release paths
 
-An optional `BEACON_SSM_ROUTES` object keyed by project enables one enrolled
-CI deployment per configured project. Each route supplies `deployment`,
-`binding_digest` (the SHA-256 of the exact Worker enrollment JSON bytes), and
-`worker_arn` (the reviewed regional numeric Lambda version ARN). Beacon
-resolves its publisher, repository and revision from the existing CI binding.
-The route requires one dedicated Worker and CI publication evidence. The
-general dispatcher stays disabled.
+Pipeline releases (`BEACON_RELEASES`) replaced three older paths, which Beacon
+no longer has: the private SSM qualification routes, held promotions with their
+signed executions, and the one-operation canary. Beacon refuses to start when
+any of their settings is present, even empty: `BEACON_SSM_ROUTES`,
+`BEACON_HELD_PROMOTIONS`, `BEACON_PROMOTION_EXECUTIONS` or
+`BEACON_CANARY_CONFIG`. It also refuses grants that name the `canary_operator`
+role. The `canary/wake`, `canary/claim` and `canary/report` routes, the
+promotion forms of claim and report, the `promotion` object of a lookup and the
+`beacon retry-id` command are gone.
 
-Beacon records the protected Worker and route binding with each new submission.
-Previously paused submissions stay held. A new CI run can enter only once
-while the project has an active qualification. A matching private Worker claims
-through the regular claim and report endpoints. Each later wake keeps the
-original attempt and only reconciles a previously issued Apply. Completion
-requires a receipt for the exact digest from the offline gate. A missing receipt
-holds the run, and after twenty minutes the attempt needs reconciliation
-before another can proceed. The stored receipt identifies the running revision,
-gate command and evidence checksum. Completion covers this one enrolled
-target. A separate stage needs its own promotion and recovery authority.
-
-Run `go test ./internal/control/ ./tests/acceptance/` with
-`BEACON_TEST_POSTGRES_URL` naming a disposable local PostgreSQL to verify the
-scoped admission and retry contract.
-
-### Held promotion registration
-
-Set `BEACON_HELD_PROMOTIONS` in the protected runtime configuration to register a
-next-stage target for a completed private SSM qualification. The JSON array
-entries identify the project, operation, deployment, immutable image digest,
-Production policy revision and policy digest. Each `development` binding
-supplies the original attempt, policy revision, source repository, build evidence
-digest and passing gate evidence digest. Each `target` binding supplies
-`account_id`, `region`, `instance_id` and the exact ECR `repository` in the
-distinct destination account.
-
-Beacon verifies the binding against its durable admission and passing gate event
-before recording `promotion_stage_held` in the same operation's event history.
-Replaying identical configuration reuses the held stage. A conflicting binding
-fails startup. This registration carries no execution authority. The operation
-stays completed for Development and no wake or approval is scheduled.
-
-### Governed promotion execution
-
-A Tooling owner can add one `BEACON_PROMOTION_EXECUTIONS` entry per project
-after independently reviewing its held binding, strength evidence and recovery.
-Each entry supplies a numbered `worker_arn`, plus a base64 `payload` and
-`signature`. The UTF-8 payload contains exactly `project`, `operation_id`,
-`approval_id` (a unique UUID), `digest`, `held_policy_digest`,
-`execution_binding_digest`, one policy evidence digest, `approved_at`,
-`execute_before` and `recover_before`. Use `sha256:` digests and UTC timestamps
-ending in `Z`. Sign the exact payload bytes with the approved owner's Ed25519
-key. The Worker verifies the signature against its protected key enrollment
-before requesting AWS effects. The execution binding digest is the SHA-256 of
-the exact Worker configuration bytes, including its pinned forward and recovery
-runbooks.
-The protected policy selects the evidence. Sign `policy_evidence_digest` for
-an owner-reviewed gate receipt. Existing strength-gated bindings can still use
-`strength_evidence_digest`. Supply exactly one of these fields.
-
-Beacon registers the authorization against the prior completed Development event
-and preserves that result. It uses the existing private claim and report paths,
-with a promotion discriminator, for a separate append-only execution journal.
-Duplicate wakes share a leased attempt and deterministic AWS token. Beacon
-schedules recovery after a confirmed terminal forward failure. Uncertain
-expired execution stays held for operator reconciliation. A project with an
-active or unresolved promotion cannot launch another private SSM qualification.
-
-Leave the execution map empty for a stage awaiting manual approval. Keep the
-corresponding Worker version, proxy role, document and Automation role bindings
-under owner control. Use an operator recovery procedure before replacing the
-binding of an active stage.
-
-### One-operation canary
-
-The optional `BEACON_CANARY_CONFIG` enables a dedicated qualification route while
-`BEACON_DISPATCH_ENABLED=false`. Tooling binds a project, request ID, run ID,
-numbered Worker ARN, isolated function and alias, same-account asymmetric KMS
-key ARN and independent marker bucket. A dedicated IAM operator calls
-`POST /v1/projects/{project}/operations/{id}/canary/wake` after the matching
-operation has been admitted. The Worker alone may use its `canary/claim` and
-`canary/report` routes. The standard controller and Worker claim/report paths
-retain their existing behavior.
-
-Send a JSON envelope with string `payload` and base64 `signature`. Sign the exact
-UTF-8 payload with KMS `RSASSA_PKCS1_V1_5_SHA_256`. The payload is compact ASCII
-JSON with lexically sorted keys and no extra whitespace. It binds `run_id`,
-`project`, `request_id`, `operation_id`, `attempt_id`, `worker_arn`,
-`function_arn`, `alias`, `predecessor_version`, `predecessor_revision`,
-`candidate_version`, `candidate_sha256` (lowercase hex), and integer UTC
-`issued_at` and `expires_at` (Unix seconds, at most 900 seconds apart).
-
-Beacon verifies the signature and admission, reserves both uses with conditional
-creates at `beacon-canary/{run_id}/wake.json` and `claim.json`, and records the
-reservation and outcome in PostgreSQL. Give the task conditional-create
-authority for only those keys. The bucket must deny replacement and deletion of
-the markers during the qualification and recovery window. Retain both markers
-across database restores and reconcile an ambiguous provider outcome before
-closing the run. Each run ID is single use.
-
-### Retrying after manual recovery
-
-If recovery reports a terminal failure, the owner must independently reconcile both targets and
-record the outcome before retrying. A retry keeps the same project, completed operation, image and
-held policy. Use a newly pinned execution binding and a fresh signed window. Include a `retry` object
-alongside the envelope with the previous row’s `version`, `previous_approval_id`, `forward_execution_id`,
-`recovery_execution_id` and the SHA-256 `reconciliation_digest` of the owner's private evidence.
-Set `approval_id` to the output of `beacon retry-id`, which reads `{"approval": {...}, "retry": {...}}`
-on standard input, before signing the payload.
-The UUID binds the reconciliation and approval fields to the signature verified by the Worker.
-The owner is responsible for validating the evidence itself.
-
-Only a held, failed recovery with both execution IDs and no pending wake can be superseded.
-Beacon appends a new forward attempt under the project lock and preserves the old events.
-The original envelope cannot wake the new attempt. A different active or unresolved operation
-still blocks admission. Keep the retry object with the route on restart.
-
-### Reading the latest promotion
-
-Use `jaws beacon status --project NAME --operation-id ID` with the existing project reader.
-The single-operation GET keeps the original operation's `status`. When a promotion has started,
-the separate `promotion` object shows the latest state, phase, version, execution IDs, due time,
-outcome and any evidence digest. A completed operation can have a failed promotion.
-Check `promotion.state` for `promoted`, `recovered` or `held`.
-
-The response includes the SHA-256 hex digest of the decoded approval payload and, for a retry,
-the digest of its compact, sorted JSON reference. It omits the envelope and retry inputs.
-This lookup reads only the latest promotion record even when the full event history exceeds
-a gateway response limit. Event history and list responses are unchanged.
+Their records stay in the database unchanged, and `GET .../events` still shows
+them. An operation that an SSM route admitted is never claimed, reported on or
+woken again.

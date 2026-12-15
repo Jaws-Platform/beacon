@@ -1,11 +1,12 @@
 // Package operation holds the deterministic decisions for a deployment
-// operation: admission, qualification claims and leases, observations,
-// approvals and cancellation. It knows nothing about HTTP, SQL or AWS. Each
+// operation: admission, claims and leases, observations, approvals and
+// cancellation. It knows nothing about HTTP, SQL or AWS. Each
 // decision takes the current record, the caller's input and the time, and
 // returns the next record with the events to append.
 package operation
 
 import (
+	"encoding/json"
 	"regexp"
 	"time"
 )
@@ -24,16 +25,11 @@ const (
 
 const (
 	HoldDispatchPaused = "dispatch_paused"
-	HoldSSMTimedOut    = "ssm_qualification_timed_out"
-	HoldSSMGateFailed  = "ssm_gate_failed"
 
 	ActionDeploy          = "deploy"
 	ActionReconcileDeploy = "reconcile_deploy"
 	ActionObserve         = "observe"
 	ActionVerifyApproval  = "verify_approval"
-
-	// SSMRunTimeout bounds one private qualification from admission.
-	SSMRunTimeout = 20 * time.Minute
 )
 
 var (
@@ -71,21 +67,18 @@ type Publication struct {
 	EvidenceDigest   string `json:"evidence_digest,omitempty"`
 }
 
-// Scope is the protected private SSM route recorded with an admission. A
-// Worker can claim only under the exact scope its operation was admitted with.
-type Scope struct {
-	Deployment       string `json:"deployment"`
-	PolicyRevision   string `json:"policy_revision"`
-	SourceRepository string `json:"source_repository"`
-	BindingDigest    string `json:"binding_digest"`
-	WorkerARN        string `json:"worker_arn"`
-	WorkerRoleID     string `json:"worker_role_id"`
-}
-
 // Admission is what the first admitted event recorded beyond the row.
 type Admission struct {
 	Publication *Publication `json:"publication"`
-	Scope       *Scope       `json:"ssm_scope"`
+	// SSMScope is the route of a retired private SSM qualification, which
+	// older admissions recorded. It is kept as stored and never interpreted.
+	SSMScope json.RawMessage `json:"ssm_scope"`
+}
+
+// Retired reports whether the operation was admitted to the retired SSM
+// qualification. No ordinary claim or report may act on such an operation.
+func (a Admission) Retired() bool {
+	return len(a.SSMScope) > 0 && string(a.SSMScope) != "null"
 }
 
 // Envelope is a signed approval exactly as its issuer submitted it.
@@ -115,10 +108,6 @@ type Timing struct {
 }
 
 func samePublication(a, b *Publication) bool {
-	return (a == nil) == (b == nil) && (a == nil || *a == *b)
-}
-
-func sameScope(a, b *Scope) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 

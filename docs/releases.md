@@ -69,7 +69,7 @@ If the host changed between Prepare and the deploy, Beacon prepares again with a
 | `worker_arn` | The numbered Worker version to wake. Each deployment has its own |
 | `deploy_seconds` | How long each stage's host may take to settle. Allow for the longest graceful stop |
 
-Beacon refuses to start on an entry that it cannot honor. A project in `BEACON_RELEASES` cannot also have an SSM route, a promotion or the canary.
+Beacon refuses to start on an entry that it cannot honor.
 
 ## API
 

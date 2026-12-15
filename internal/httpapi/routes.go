@@ -14,7 +14,6 @@ import (
 
 	"github.com/Jaws-Platform/beacon/internal/control"
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 	"github.com/Jaws-Platform/beacon/internal/release"
 )
 
@@ -24,19 +23,13 @@ type Service interface {
 	Authorize(control.Access) (control.Grant, error)
 	Submit(ctx context.Context, g control.Grant, in control.Submission) (operation.State, *operation.Publication, bool, error)
 	List(ctx context.Context, g control.Grant) ([]operation.State, error)
-	Lookup(ctx context.Context, g control.Grant, id string) (operation.State, *promotion.Summary, error)
+	Lookup(ctx context.Context, g control.Grant, id string) (operation.State, error)
 	Events(ctx context.Context, g control.Grant, id string) ([]control.StoredEvent, error)
 	Approve(ctx context.Context, g control.Grant, id string, envelope operation.Envelope) error
 	Cancel(ctx context.Context, g control.Grant, id string) (operation.State, bool, error)
-	Claim(ctx context.Context, g control.Grant, id string, m control.ClaimMessage) (control.ClaimResult, error)
+	// Claim returns nil when no work is available to the Worker.
+	Claim(ctx context.Context, g control.Grant, id string, m control.ClaimMessage) (*operation.Claim, error)
 	Report(ctx context.Context, g control.Grant, id string, m control.ReportMessage) error
-}
-
-// CanaryService is what the enrolled canary routes need.
-type CanaryService interface {
-	Wake(ctx context.Context, operationID string, envelope control.CanaryEnvelope, actor string) error
-	Claim(ctx context.Context, operationID string, token *string, actor string) (operation.Envelope, error)
-	Report(ctx context.Context, operationID string, report control.CanaryReport, actor string) error
 }
 
 const (
@@ -87,8 +80,6 @@ type claimOutput struct {
 	Body   any
 }
 
-type envelopeOutput struct{ Body operation.Envelope }
-
 type grantKey struct{}
 
 // admitted is what the authorization middleware hands to a handler.
@@ -119,7 +110,6 @@ type route struct {
 type registry struct {
 	api      huma.API
 	service  Service
-	canary   CanaryService
 	releases ReleaseService
 	profile  Profile
 	log      *slog.Logger
@@ -295,8 +285,7 @@ func (r *registry) operations() {
 		id: "get-operation", method: http.MethodGet, path: operationPath, action: control.ActionLookup,
 		role: control.RoleReader, status: 200, errors: []int{403, 404}, response: one,
 		exposure: []string{"private"}, summary: "Read an operation",
-		description: "The operation keeps its own status. When a promotion has started, the promotion object " +
-			"summarizes its latest journal entry and identifies the approval and retry inputs by digest only.",
+		description: "The operation as it stands now. Its history is under events.",
 	}, func(ctx context.Context, in *operationInput) (*operationOutput, error) {
 		if engine, found, err := r.release(ctx, in.OperationID); err != nil || found != nil {
 			if err != nil {
@@ -304,13 +293,11 @@ func (r *registry) operations() {
 			}
 			return &operationOutput{Status: http.StatusOK, Body: releaseBody(*found, engine.Runtime.Now())}, nil
 		}
-		state, summary, err := r.service.Lookup(ctx, granted(ctx), in.OperationID)
+		state, err := r.service.Lookup(ctx, granted(ctx), in.OperationID)
 		if err != nil {
 			return nil, err
 		}
-		body := operationBody(state)
-		body.Promotion = summary
-		return &operationOutput{Status: http.StatusOK, Body: body}, nil
+		return &operationOutput{Status: http.StatusOK, Body: operationBody(state)}, nil
 	})
 
 	register(r, route{
@@ -427,17 +414,11 @@ func (r *registry) operations() {
 		description: "An accepted report is an empty 204. A stale or mismatched report is a 409 and advances nothing.",
 	}
 	if r.profile == Private {
-		const paused = " General dispatch is paused: without an enrolled route the project's Worker receives 409 dispatch_paused. "
-		claim.request = append(claim.request, PromotionClaimRequest{})
-		claim.response = append(claim.response, promotion.Claim{})
-		claim.description += paused + "An enrolled SSM Worker sends {} and an enrolled promotion Worker sends " +
-			`{"promotion":true} on the same path. Workers decode the claim strictly.`
-		report.request = []any{operation.SSMReport{}, PromotionReportRequest{}}
-		claim.request = append(claim.request, ReleaseClaimRequest{})
-		claim.response = append(claim.response, release.Instruction{})
-		claim.description += " The Worker of a project whose releases Beacon runs names its enrollment and gets one instruction."
-		report.request = append(report.request, release.Report{})
-		report.description += paused + "A Worker of such a project reports what its host answered. The SSM form carries the offline gate receipt; the promotion form names the phase outcome."
+		const paused = " General dispatch is paused: unless Beacon runs the project's releases, its Worker receives 409 dispatch_paused."
+		claim.request, claim.response = []any{ReleaseClaimRequest{}}, []any{release.Instruction{}}
+		claim.description += paused + " The Worker of a project whose releases Beacon runs names its enrollment and gets one instruction."
+		report.request = []any{release.Report{}}
+		report.description += paused + " The Worker of such a project reports what its host answered."
 	}
 	register(r, claim, func(ctx context.Context, in *actionInput) (*claimOutput, error) {
 		body, err := decodeObject(in.RawBody)
@@ -455,14 +436,12 @@ func (r *registry) operations() {
 			}
 			return &claimOutput{http.StatusOK, instruction}, nil
 		}
-		result, err := r.service.Claim(ctx, granted(ctx), in.OperationID, decodeClaim(body))
+		issued, err := r.service.Claim(ctx, granted(ctx), in.OperationID, control.ClaimMessage{Empty: len(body) == 0})
 		switch {
 		case err != nil:
 			return nil, err
-		case result.Operation != nil:
-			return &claimOutput{http.StatusOK, result.Operation}, nil
-		case result.Promotion != nil:
-			return &claimOutput{http.StatusOK, result.Promotion}, nil
+		case issued != nil:
+			return &claimOutput{http.StatusOK, issued}, nil
 		}
 		return &claimOutput{Status: http.StatusNoContent}, nil
 	})
@@ -478,7 +457,7 @@ func (r *registry) operations() {
 			}
 			return nil, engine.Report(ctx, in.OperationID, answer)
 		}
-		return nil, r.service.Report(ctx, granted(ctx), in.OperationID, decodeReport(body))
+		return nil, r.service.Report(ctx, granted(ctx), in.OperationID, control.ReportMessage{Ordinary: ordinaryReport(body)})
 	})
 }
 
@@ -487,67 +466,4 @@ func createdStatus(created bool) int {
 		return http.StatusCreated
 	}
 	return http.StatusOK
-}
-
-func (r *registry) canaryRoutes() {
-	const enrolled = " Registered only while a canary run is bound in the Tooling configuration."
-	register(r, route{
-		id: "wake-canary", method: http.MethodPost, path: operationPath + "/canary/wake", action: control.ActionCanaryWake,
-		role: control.RoleCanaryOperator, status: 202, errors: []int{400, 403, 404, 409, 503},
-		request: []any{CanaryWakeRequest{}}, response: []any{Accepted{}}, exposure: []string{"private"},
-		summary: "Wake the canary Worker once",
-		description: "Verifies the signed grant, spends the single-use wake marker, reserves the operation and " +
-			"invokes the numbered Worker synchronously. A 503 after the marker is spent holds the operation for " +
-			"reconciliation and is never retried." + enrolled,
-	}, func(ctx context.Context, in *actionInput) (*acceptedOutput, error) {
-		body, err := decodeObject(in.RawBody)
-		if err != nil {
-			return nil, err
-		}
-		if err := r.canary.Wake(ctx, in.OperationID, decodeCanaryWake(body), granted(ctx).Actor); err != nil {
-			return nil, err
-		}
-		return &acceptedOutput{Accepted{"canary_wake_observed"}}, nil
-	})
-	register(r, route{
-		id: "claim-canary", method: http.MethodPost, path: operationPath + "/canary/claim", action: control.ActionCanaryClaim,
-		role: control.RoleWorker, status: 200, errors: []int{400, 403, 404, 409, 503},
-		request: []any{CanaryClaimRequest{}}, response: []any{operation.Envelope{}}, exposure: []string{"private"},
-		summary:     "Claim the canary grant",
-		description: "Returns the reserved signed grant to the Worker holding the wake token, exactly once." + enrolled,
-	}, func(ctx context.Context, in *actionInput) (*envelopeOutput, error) {
-		body, err := decodeObject(in.RawBody)
-		if err != nil {
-			return nil, err
-		}
-		if !body.only("token") {
-			return nil, invalid("invalid_canary_claim")
-		}
-		var token *string
-		if value, ok := body.str("token"); ok {
-			token = &value
-		}
-		envelope, err := r.canary.Claim(ctx, in.OperationID, token, granted(ctx).Actor)
-		if err != nil {
-			return nil, err
-		}
-		return &envelopeOutput{envelope}, nil
-	})
-	register(r, route{
-		id: "report-canary", method: http.MethodPost, path: operationPath + "/canary/report", action: control.ActionCanaryReport,
-		role: control.RoleWorker, status: 204, errors: []int{400, 403, 404, 409},
-		request: []any{CanaryReportRequest{}}, exposure: []string{"private"},
-		summary:     "Report the canary result",
-		description: "Completes the operation on the claiming Worker's changed provider revision with an empty 204." + enrolled,
-	}, func(ctx context.Context, in *actionInput) (*struct{}, error) {
-		body, err := decodeObject(in.RawBody)
-		if err != nil {
-			return nil, err
-		}
-		report, err := decodeCanaryReport(body)
-		if err != nil {
-			return nil, err
-		}
-		return nil, r.canary.Report(ctx, in.OperationID, report, granted(ctx).Actor)
-	})
 }

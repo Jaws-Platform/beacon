@@ -37,7 +37,6 @@ const Version = "1"
 type Options struct {
 	Profile  Profile
 	Service  Service
-	Canary   CanaryService  // nil unless a canary run is enrolled
 	Releases ReleaseService // nil unless the profile runs releases
 	// ProxyFingerprint is the lowercase hex SHA-256 of the only client
 	// certificate a Private listener trusts.
@@ -67,14 +66,11 @@ func apiConfig() huma.Config {
 }
 
 func newRegistry(router chi.Router, o Options) *registry {
-	r := &registry{api: humachi.New(router, apiConfig()), service: o.Service, canary: o.Canary, releases: o.Releases, profile: o.Profile, log: o.Log}
+	r := &registry{api: humachi.New(router, apiConfig()), service: o.Service, releases: o.Releases, profile: o.Profile, log: o.Log}
 	r.describeAPI()
 	r.operations()
 	if o.Profile == Private {
 		r.retryRoute()
-	}
-	if o.Profile == Private && o.Canary != nil {
-		r.canaryRoutes()
 	}
 	r.describeSchemas()
 	return r

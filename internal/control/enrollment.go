@@ -5,17 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 
 	"github.com/Jaws-Platform/contract/pipeline"
 
 	"github.com/Jaws-Platform/beacon/internal/operation"
-	"github.com/Jaws-Platform/beacon/internal/promotion"
 	"github.com/Jaws-Platform/beacon/internal/release"
 )
 
 // maxDeploySeconds is a day. A longer limit is a mistake in the configuration.
 const maxDeploySeconds = 86400
+
+// qualifiedLambda is a regional Lambda ARN pinned to a numbered version.
+var qualifiedLambda = regexp.MustCompile(`^arn:aws:lambda:([a-z0-9-]+):[0-9]{12}:function:[A-Za-z0-9_-]{1,64}:[1-9][0-9]{0,15}$`)
 
 // Enrolled is one deployment whose releases Beacon runs.
 type Enrolled struct {
@@ -76,7 +79,7 @@ func parseEnrolled(raw json.RawMessage, region string) (Enrolled, error) {
 	if !operation.Label.MatchString(entry.Pipeline) || !operation.Digest.MatchString(entry.Digest) {
 		return none, errors.New("it needs a pipeline name and an enrollment digest")
 	}
-	if arn := promotion.QualifiedLambda.FindStringSubmatch(entry.WorkerARN); arn == nil || arn[1] != region {
+	if arn := qualifiedLambda.FindStringSubmatch(entry.WorkerARN); arn == nil || arn[1] != region {
 		return none, errors.New("it needs a regional Worker version ARN")
 	}
 	template, err := pipeline.DecodeTemplate(entry.Template)

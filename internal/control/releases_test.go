@@ -25,6 +25,7 @@ const (
 	workerRole    = "AROAABCDEFGHIJKLMN34"
 	publisherRole = "AROAABCDEFGHIJKLMN56"
 	strangerRole  = "AROAABCDEFGHIJKLMN78"
+	repository    = "222222222222.dkr.ecr.us-east-1.amazonaws.com/weather"
 
 	grantsJSON = `{"weather":{"AROAABCDEFGHIJKLMN12":["reader","issuer","canceller"],"AROAABCDEFGHIJKLMN34":["worker"],"AROAABCDEFGHIJKLMN56":["publisher"]},
 		"tides":{"AROAABCDEFGHIJKLMN78":["reader","issuer","canceller"]}}`
@@ -33,6 +34,11 @@ const (
 	templateJSON = `{"build":{"dockerfile":{"any":true},"check":"image"},"stage":[{"name":"dev","check":"image"},{"name":"prod","approval":"platform-owner","healthy_for":{"min":"5m","max":"30m"}}]}`
 	projectJSON  = `{"pipeline":"weather-release","build":{"dockerfile":"Dockerfile","check":"image"},"stage":[{"name":"dev","check":"image"},{"name":"prod","approval":"platform-owner","healthy_for":"5m"}]}`
 )
+
+// publication is a CI publication of an operation, outside any release.
+var publication = operation.Publication{
+	Deployment: "release", PolicyRevision: "reviewed-3", SourceRepository: repository, EvidenceDigest: digest("c"),
+}
 
 func releasesJSON() string {
 	return `{"weather":{"release":{"pipeline":"weather-release","template":` + templateJSON + `,"enrollment_digest":"` + digest("e") +
@@ -437,7 +443,7 @@ func TestAPublisherActsForItsOwnDeploymentsOnly(t *testing.T) {
 	ok(t, err)
 	grant, err := e.grant(publisherRole, control.ActionLookup, old.OperationID)
 	ok(t, err)
-	if _, _, err := e.Private.Lookup(ctx, grant, old.OperationID); code(err) != "operation_not_found" {
+	if _, err := e.Private.Lookup(ctx, grant, old.OperationID); code(err) != "operation_not_found" {
 		t.Errorf("a publisher read an older operation: %v", err)
 	}
 	// A project without releases keeps its rules: its publisher reads nothing.
@@ -502,7 +508,7 @@ func TestOlderOperationsStayReadable(t *testing.T) {
 	if found, err := e.weather().Lookup(ctx, old.OperationID); found != nil || code(err) != "operation_not_found" {
 		t.Fatal(found, err)
 	}
-	state, _, err := e.Private.Lookup(ctx, control.Grant{Project: "weather"}, old.OperationID)
+	state, err := e.Private.Lookup(ctx, control.Grant{Project: "weather"}, old.OperationID)
 	if err != nil || state.RequestID != "old" {
 		t.Fatal(state, err)
 	}

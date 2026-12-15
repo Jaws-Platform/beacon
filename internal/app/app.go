@@ -67,9 +67,32 @@ func port(text string) (int, bool) {
 	return value, err == nil && value >= 1 && value <= 65535
 }
 
+// removedSettings are the settings of retired release paths, with what
+// retired them. Pipeline releases (BEACON_RELEASES) replace all of them.
+var removedSettings = []struct{ name, path string }{
+	{"BEACON_SSM_ROUTES", "the private SSM qualification routes"},
+	{"BEACON_HELD_PROMOTIONS", "held promotions"},
+	{"BEACON_PROMOTION_EXECUTIONS", "promotion executions"},
+	{"BEACON_CANARY_CONFIG", "the one-operation canary"},
+}
+
+// refuseRemoved fails on any setting of a retired path, even an empty one, so
+// that a stale configuration is noticed instead of ignored.
+func refuseRemoved(env Environment) error {
+	for _, removed := range removedSettings {
+		if _, set := env[removed.name]; set {
+			return fmt.Errorf("%s was removed with %s. Unset it: pipeline releases (BEACON_RELEASES) replace them", removed.name, removed.path)
+		}
+	}
+	return nil
+}
+
 // Run starts the mode BEACON_MODE selects and blocks until the context is
 // cancelled or the mode fails. A nil error is a clean stop.
 func Run(ctx context.Context, env Environment, log *slog.Logger) error {
+	if err := refuseRemoved(env); err != nil {
+		return err
+	}
 	switch mode := env.or("BEACON_MODE", "dynamodb"); mode {
 	case "dynamodb":
 		return runDynamoDB(ctx, env, log)
@@ -120,8 +143,8 @@ const (
 	headerTimeout = 5 * time.Second
 	// readTimeout bounds a whole request, whose body is at most 16 KiB.
 	readTimeout = 10 * time.Second
-	// writeTimeout covers the slowest route: a canary wake waits on KMS, S3
-	// and one synchronous Worker invocation.
+	// writeTimeout bounds a response, with room for the AWS calls that a
+	// route of the GPU mode makes before it answers.
 	writeTimeout  = 45 * time.Second
 	shutdownGrace = 10 * time.Second
 )
