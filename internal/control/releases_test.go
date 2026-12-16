@@ -105,9 +105,10 @@ func TestParseReleases(t *testing.T) {
 // engine is the private profile with one enrolled deployment, on a managed database.
 type engine struct {
 	*control.Private
-	t     *testing.T
-	store control.Store
-	clock *clock
+	t       *testing.T
+	store   control.Store
+	clock   *clock
+	project string
 }
 
 func newEngine(t *testing.T) *engine {
@@ -129,10 +130,10 @@ func newEngine(t *testing.T) *engine {
 	for project, deployments := range enrolled {
 		private.Releases[project] = &control.Releases{Project: project, Deployments: deployments, Store: opened, Runtime: deterministic(now)}
 	}
-	return &engine{private, t, opened, now}
+	return &engine{private, t, opened, now, "weather"}
 }
 
-func (e *engine) weather() *control.Releases { return e.Releases["weather"] }
+func (e *engine) weather() *control.Releases { return e.Releases[e.project] }
 
 func (e *engine) grant(role string, action control.Action, id string) (control.Grant, error) {
 	return e.Authorize(control.Access{Caller: control.Caller{Principals: []string{role + ":session"}}, Project: "weather", OperationID: id, Action: action})
@@ -147,7 +148,7 @@ func (e *engine) submission(request, image string) control.Submission {
 }
 
 func (e *engine) submit(request, image string) (release.State, bool, error) {
-	return e.weather().Submit(context.Background(), control.Grant{Project: "weather", Actor: publisherRole + ":ci", Publisher: true}, e.submission(request, image))
+	return e.weather().Submit(context.Background(), control.Grant{Project: e.project, Actor: publisherRole + ":ci", Publisher: true}, e.submission(request, image))
 }
 
 func (e *engine) state(id string) release.State {
@@ -250,10 +251,84 @@ func TestAReleaseFromSubmissionToCompletion(t *testing.T) {
 func (e *engine) lastGood(stage string) (image string) {
 	e.t.Helper()
 	ok(e.t, e.store.Read(context.Background(), func(tx control.Tx) (err error) {
-		image, err = tx.LastGood(context.Background(), "weather", "release", stage)
+		image, err = tx.LastGood(context.Background(), e.project, "release", stage)
 		return err
 	}))
 	return image
+}
+
+// toHealthy takes a release to the start of its healthy period in prod.
+func (e *engine) toHealthy(id, image string) {
+	e.t.Helper()
+	e.toWaiting(id, image)
+	ok(e.t, e.weather().Approve(context.Background(), id, e.approval(id), ownerRole+":me"))
+	e.answer(id, func(i *release.Instruction, r *release.Report) { r.Host = runs("prod-1", i.Attempt, image, "ready", 1) })
+	if s := e.state(id); s.Step != release.Healthy {
+		e.t.Fatalf("%+v", s)
+	}
+}
+
+// Two projects use one template in one Beacon. Each gets its own values, and
+// neither its release nor its failure reaches the other.
+func TestTwoProjectsOnOneTemplate(t *testing.T) {
+	weather := newEngine(t)
+	tides := &engine{weather.Private, t, weather.store, weather.clock, "tides"}
+	enrolled := weather.weather().Deployments["release"]
+	enrolled.WorkerARN = "arn:aws:lambda:us-east-1:111111111111:function:tides:3"
+	tides.Releases["tides"] = &control.Releases{Project: "tides", Deployments: map[string]control.Enrolled{"release": enrolled},
+		Store: weather.store, Runtime: weather.weather().Runtime}
+
+	quick, _, err := weather.submit("ci-1", "b")
+	ok(t, err)
+	// The same request, at the same time, with a value of its own.
+	in := tides.submission("ci-1", "c")
+	in.Pipeline.Stages[1].HealthyFor = "10m"
+	slow, created, err := tides.weather().Submit(context.Background(), control.Grant{Project: "tides", Actor: publisherRole + ":ci", Publisher: true}, in)
+	ok(t, err)
+	if !created || slow.ID == quick.ID || slow.Digest == quick.Digest {
+		t.Fatalf("one release for both: %+v", slow)
+	}
+	weather.toHealthy(quick.ID, "b")
+	tides.toHealthy(slow.ID, "c")
+
+	// Five minutes are enough for one, and not for the other.
+	for _, e := range []struct {
+		*engine
+		id, image string
+		want      release.Status
+	}{{weather, quick.ID, "b", release.Completed}, {tides, slow.ID, "c", release.Running}} {
+		e.answer(e.id, func(i *release.Instruction, r *release.Report) {
+			r.Host = runs("prod-1", i.Attempt, e.image, "ready", 301)
+		})
+		if s := e.state(e.id); s.Status != e.want {
+			t.Fatalf("%s after 5 minutes: %s", e.project, s.Status)
+		}
+	}
+
+	// The other one fails. What passed stays passed.
+	tides.answer(slow.ID, func(i *release.Instruction, r *release.Report) {
+		r.Host = runs("prod-1", i.Attempt, "c", "ready", 302)
+		r.Host.State, r.Host.RunningSeconds = release.HostStopped, nil
+	})
+	if s := tides.state(slow.ID); s.Step != release.Restore || s.Ending.Reason != release.ContainerStopped {
+		t.Fatalf("%+v", s)
+	}
+	if s := weather.state(quick.ID); s.Status != release.Completed || weather.lastGood("prod") != digest("b") || tides.lastGood("prod") != "" {
+		t.Fatalf("weather %s runs %q, tides runs %q", s.Status, weather.lastGood("prod"), tides.lastGood("prod"))
+	}
+	// And it holds only its own deployment.
+	if _, created, err := weather.submit("ci-2", "d"); err != nil || !created {
+		t.Fatal(created, err)
+	}
+	if _, _, err := tides.submit("ci-2", "d"); code(err) != "release_open" {
+		t.Fatal(err)
+	}
+	// A value outside the template's range is refused for either.
+	in = tides.submission("ci-3", "d")
+	in.Pipeline.Stages[1].HealthyFor = "2m"
+	if _, _, err := tides.weather().Submit(context.Background(), control.Grant{Project: "tides", Actor: publisherRole + ":ci", Publisher: true}, in); err == nil || code(err) == "release_open" {
+		t.Fatalf("2m was accepted: %v", err)
+	}
 }
 
 func TestAFailedCheckLeavesNoTrace(t *testing.T) {
