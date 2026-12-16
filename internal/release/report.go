@@ -222,7 +222,7 @@ func (s *State) deployed(r Report, in Inputs) ([]Event, bool) {
 		}
 		if h.RunningSeconds != nil {
 			first := *h.RunningSeconds
-			stage.HealthyFrom, stage.HealthyLast = &first, first
+			stage.HealthyFrom, stage.HealthyLast, stage.HealthyAt = &first, first, in.Now
 		}
 		return append(events, s.advance(in)...), true
 	case outcomeRolledBack:
@@ -340,13 +340,13 @@ func (s *State) observed(r Report, in Inputs) ([]Event, bool) {
 		return nil, true
 	}
 	stage, seconds := s.stage(), *r.Host.RunningSeconds
-	if seconds < stage.HealthyLast {
+	if stage.restarted(seconds) {
 		return []Event{s.restore(Ending{Failed, ContainerRestarted}, in.Now)}, true
 	}
 	if stage.HealthyFrom == nil {
 		stage.HealthyFrom = &seconds
 	}
-	stage.HealthyLast = seconds
+	stage.HealthyLast, stage.HealthyAt = seconds, in.Now
 	required, _ := pipeline.Seconds(s.steps().HealthyFor)
 	if left := *stage.HealthyFrom + required - seconds; left > 0 {
 		s.again(in.Now, min(healthyPoll, time.Duration(left)*time.Second), true)
@@ -354,6 +354,18 @@ func (s *State) observed(r Report, in Inputs) ([]Event, bool) {
 	}
 	healthy := s.event("healthy", map[string]any{"seconds": seconds - *stage.HealthyFrom})
 	return append([]Event{healthy}, s.advance(in)...), true
+}
+
+// restarted reports whether the container cannot have run since the last count.
+// It counts at least the time from the latest moment of that count to the
+// earliest moment of this one. A lower count alone is not enough to look for:
+// after a few missed looks, a restarted container can already count more.
+func (g Stage) restarted(seconds int64) bool {
+	least := g.HealthyLast
+	if passed := g.LookedAt.Sub(g.HealthyAt) - clockSlack; !g.HealthyAt.IsZero() && passed > 0 {
+		least += int64(passed / time.Second)
+	}
+	return seconds < least
 }
 
 func (s *State) restored(r Report, in Inputs) ([]Event, bool) {

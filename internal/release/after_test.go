@@ -108,16 +108,67 @@ func TestAHealthyPeriodIsMeasuredByTheHost(t *testing.T) {
 	if from := next.Stages[1].HealthyFrom; from == nil || *from != 40 || next.Step != Healthy || !next.Due.Equal(start.Add(31*time.Second)) {
 		t.Fatalf("%+v", next)
 	}
-	// Hours without an answer neither satisfy the period nor reset it.
-	next.AnsweredAt = start.Add(5 * time.Hour)
+	// Minutes without an answer do not reset the period. The host counted them.
+	next.AnsweredAt = start.Add(289 * time.Second)
 	next.Due = next.AnsweredAt
 	next, _ = report(t, next, next.Due, Report{Host: running(329)})
-	if next.Step != Healthy || next.Stages[1].HealthyLast != 329 || !next.Due.Equal(start.Add(5*time.Hour+12*time.Second)) {
+	if next.Step != Healthy || next.Stages[1].HealthyLast != 329 || !next.Due.Equal(start.Add(301*time.Second)) {
 		t.Fatalf("due %v, %+v", next.Due, next.Stages[1])
 	}
-	if next, _ = report(t, next, next.Due, Report{Host: running(340)}); next.Status != Completed {
+	if next, _ = report(t, next, next.Due, Report{Host: running(341)}); next.Status != Completed {
 		t.Fatalf("%+v", next)
 	}
+}
+
+// A container that restarted between two looks far apart can already count more
+// than before. It cannot count as much as the time that passed.
+func TestARestartCannotHideBehindAMissedLook(t *testing.T) {
+	const later = 4 * time.Minute
+	first := func(reported time.Duration) State { // it counts 40 seconds
+		s, instruction := claim(t, deployedAt(t, 1, Healthy), start)
+		next, _, err := DecideReport(s, Report{ClaimVersion: instruction.ClaimVersion, Attempt: instruction.Attempt, Host: running(40)}, inputs(start.Add(reported)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.AnsweredAt = start.Add(later)
+		return next
+	}
+	for name, tc := range map[string]struct {
+		reported  time.Duration // how long the first look took to arrive
+		seconds   int64         // what the second look counts
+		restarted bool
+	}{
+		"it ran on":                           {time.Second, 280, false},
+		"it restarted just after the look":    {time.Second, 239, true},
+		"it restarted, and counts more":       {time.Second, 60, true},
+		"the clocks differ by a few seconds":  {time.Second, 274, false},
+		"more than clocks can explain":        {time.Second, 273, true},
+		"the first look was slow to arrive":   {2 * time.Minute, 160, false},
+		"it restarted after a slow first one": {2 * time.Minute, 120, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			next, events := report(t, first(tc.reported), start.Add(later), Report{Host: running(tc.seconds)})
+			if restarted := next.Step == Restore && next.Ending.Reason == ContainerRestarted; restarted != tc.restarted || !restarted && next.Step != Healthy {
+				t.Fatalf("%s %s %v", next.Status, next.Step, types(events))
+			}
+		})
+	}
+	t.Run("between the deploy and the first look", func(t *testing.T) {
+		s, _ := report(t, at(t, 1, Deploy), start, Report{Host: running(3)})
+		if s.Step != Healthy {
+			t.Fatalf("%+v", s)
+		}
+		s.AnsweredAt = start.Add(later)
+		if next, _ := report(t, s, start.Add(later), Report{Host: running(100)}); next.Ending.Reason != ContainerRestarted {
+			t.Fatalf("%s %s", next.Status, next.Step)
+		}
+	})
+	t.Run("a release from before this rule", func(t *testing.T) {
+		s := deployedAt(t, 1, Healthy) // it has no time for its last count
+		if next, _ := report(t, s, start.Add(later), Report{Host: running(40)}); next.Step != Healthy {
+			t.Fatalf("%s %s", next.Status, next.Step)
+		}
+	})
 }
 
 func restoring(t *testing.T) State {

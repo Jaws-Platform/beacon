@@ -112,9 +112,22 @@ func TestFailuresOnTheHost(t *testing.T) {
 			w.onHost("prod", restartBot)
 			w.ends(id, outcome{"failed prod restore container_restarted", "prod", "a", "aba", 2})
 		}},
-		// Beacon sees a restart only if the host's count is lower at its next look
-		// than at its last one. If not, the period counts for the container that
-		// runs. A release never completes on less than a whole period.
+		// Between two looks, the host has to count the time that passed. A container
+		// that counts more than at the last look, but not by enough, restarted.
+		"the container restarts while nobody looks": {setup{healthyFor: "5m"}, func(t *testing.T, w *world) {
+			id := w.approved()
+			w.until(id, "healthy for a while", func(r release) bool {
+				return r.at() == "running prod healthy" && r.Stages[1].HealthySeconds != nil && *r.Stages[1].HealthySeconds > 15
+			})
+			w.kill("beacon")
+			w.onHost("prod", restartBot)
+			time.Sleep(90 * time.Second)
+			w.start("beacon")
+			w.ends(id, outcome{"failed prod restore container_restarted", "prod", "a", "aba", 2})
+		}},
+		// A restart can hide only behind a first count of a few seconds, which the
+		// clocks' difference explains too. Then the period counts for the container
+		// that runs. A release never completes on less than a whole period.
 		"the container restarts as the healthy period begins": {run: func(t *testing.T, w *world) {
 			id := w.approved()
 			w.becomes(id, "running prod healthy")
