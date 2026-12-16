@@ -14,7 +14,7 @@ A submission is admitted when its pipeline fits the template. Each stage then ru
 | `approval` | A signed approval for this attempt |
 | `deploy` | The host has settled the deploy |
 | `check` | The image's own check passed in the new container |
-| `healthy` | The host has counted the project's `healthy_for` without a restart |
+| `healthy` | The host has counted the project's `healthy_for` without a restart. A count that grew by less than the time between two looks is a restart too |
 | `restore` | The host runs what it ran before. This step follows a failure after a deploy, or a cancellation |
 
 | Status | Meaning |

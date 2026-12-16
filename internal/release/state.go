@@ -74,6 +74,10 @@ const (
 	// sendWindow is how long after an Apply the host can still receive it. The
 	// Worker gives Run Command 60 seconds.
 	sendWindow = 5 * time.Minute
+
+	// clockSlack is how far the host's clock and the controller's may differ
+	// between two looks.
+	clockSlack = 5 * time.Second
 )
 
 // State is one release, stored whole.
@@ -125,6 +129,7 @@ type Stage struct {
 	Revision    string    `json:"revision,omitempty"` // ours, once ready
 	HealthyFrom *int64    `json:"healthy_from,omitempty"`
 	HealthyLast int64     `json:"healthy_last,omitempty"`
+	HealthyAt   time.Time `json:"healthy_at,omitzero"` // the latest time at which the host can have counted HealthyLast
 	Restores    int       `json:"restores,omitempty"`
 	Passed      bool      `json:"passed,omitempty"`
 }

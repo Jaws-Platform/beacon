@@ -18,6 +18,7 @@ type container struct {
 	revision, attempt, image string
 	began                    time.Time
 	running                  bool
+	seenToRestart            bool // it restarted after a look that had counted enough to tell
 }
 
 type change struct {
@@ -95,6 +96,9 @@ func (w *world) keep(next State, events []Event) {
 		w.broken("a record does not survive storage: %s", raw)
 	}
 	for _, event := range events {
+		if event.Type == "healthy" && w.hosts[w.release.At].now.seenToRestart {
+			w.broken("stage %s was healthy although its container restarted", w.release.Stages[w.release.At].Name)
+		}
 		w.happened[fmt.Sprint(event.Detail.(map[string]any)["stage"], " ", event.Type)] = true
 	}
 	if w.release.Open() && !next.Open() {
@@ -202,7 +206,7 @@ func (w *world) settle() {
 		}
 		attempt := h.open
 		h.open = ""
-		start := func(attempt, image string) { h.now = container{h.name(), attempt, image, w.now, true} }
+		start := func(attempt, image string) { h.now = container{h.name(), attempt, image, w.now, true, false} }
 		switch {
 		case w.chance(10): // preparation failed, and nothing changed
 			c.outcome = "failed"
@@ -210,11 +214,11 @@ func (w *world) settle() {
 			start(attempt, c.image)
 			c.outcome = "ready"
 		case c.mode == "restore":
-			h.now, c.outcome = container{h.name(), attempt, c.image, time.Time{}, false}, "failed"
+			h.now, c.outcome = container{h.name(), attempt, c.image, time.Time{}, false, false}, "failed"
 		case c.wasStopped:
-			h.now, c.outcome = container{h.name(), attempt, h.now.image, time.Time{}, false}, "failed"
+			h.now, c.outcome = container{h.name(), attempt, h.now.image, time.Time{}, false, false}, "failed"
 		case w.chance(20):
-			h.now, c.outcome = container{h.name(), attempt, h.now.image, time.Time{}, false}, "failed"
+			h.now, c.outcome = container{h.name(), attempt, h.now.image, time.Time{}, false, false}, "failed"
 		default:
 			start("rollback-"+attempt, h.now.image)
 			c.outcome = "rolled-back"
@@ -343,7 +347,7 @@ func (w *world) people() {
 
 // accidents happen to hosts.
 func (w *world) accidents() {
-	for _, h := range w.hosts {
+	for i, h := range w.hosts {
 		if h.open != "" {
 			continue
 		}
@@ -353,9 +357,10 @@ func (w *world) accidents() {
 			w.note("a container stopped")
 		case w.chance(1) && h.now.running:
 			h.now.began = w.now
+			h.now.seenToRestart = w.release.At == i && w.release.Step == Healthy && w.release.Stages[i].HealthyLast > 10
 			w.note("a container restarted")
 		case w.random.IntN(400) == 0 && !w.calm:
-			h.now = container{h.name(), "manual", digest("d"), w.now, true}
+			h.now = container{h.name(), "manual", digest("d"), w.now, true, false}
 			w.touched = true
 			w.note("someone else deployed")
 		}
@@ -456,7 +461,7 @@ func simulate(t *testing.T, seed uint64) State {
 			Approval: fixed(stage.Approval), Check: fixed(stage.Check), HealthyFor: fixed(stage.HealthyFor)})
 		e.DeploySeconds[stage.Name] = 900
 		h := &modelHost{changes: map[string]*change{}}
-		h.now = container{h.name(), "before", digest("a"), start, random.IntN(5) > 0}
+		h.now = container{h.name(), "before", digest("a"), start, random.IntN(5) > 0, false}
 		w.hosts, w.before = append(w.hosts, h), append(w.before, container{})
 	}
 	in := submission()
