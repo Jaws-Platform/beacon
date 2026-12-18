@@ -1,5 +1,5 @@
-github.com/Jaws-Platform/contract v0.22.0 h1:ip3KqbRvsgrHima6pMReTEiF1CiAxeqI+WhKhXZzoZ0=
-github.com/Jaws-Platform/contract v0.22.0/go.mod h1:Qp2BHtuLfmbWu9YaOMFIp3Buwl3mUE6oF8OL4smKmLQ=
+github.com/Jaws-Platform/contract v0.22.1 h1:E6PUmYUAUJk3NXgFXTRfTCmzXyd311eylPzvTbRBYG0=
+github.com/Jaws-Platform/contract v0.22.1/go.mod h1:Qp2BHtuLfmbWu9YaOMFIp3Buwl3mUE6oF8OL4smKmLQ=
 github.com/aws/aws-sdk-go-v2 v1.49.1 h1:JzGbKNAFBhJKsO0zT6XjHwOGtKpWU2WoQBA9frs/8Qg=
 github.com/aws/aws-sdk-go-v2 v1.49.1/go.mod h1:Lv3znSd2Ifs7tuw9jT40tYvtFTH72fG6nnxdDzf+RZQ=
 github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.30 h1:ULfQHRKZ397PYQfjD3onMvalTt1LT/gQ10/FaCyg3Es=
